@@ -340,6 +340,7 @@ mod tests {
         session.mark_udp_disconnected();
         assert_eq!(session.state(), VoiceSessionState::AwaitingConfig);
         session.disconnect();
+        session.mark_udp_disconnected();
         assert_eq!(session.state(), VoiceSessionState::Disconnected);
     }
 
@@ -352,5 +353,13 @@ mod tests {
         ));
         session.begin();
         assert_eq!(session.player_state_payload(false, true).unwrap(), [11, 0, 1]);
+        assert!(matches!(
+            session.encrypt_audio_frame(&[1, 2, 3]),
+            Err(SessionError::NotReady)
+        ));
+        assert!(matches!(
+            session.decode_audio_datagram(&[0; 32]),
+            Err(SessionError::NotReady)
+        ));
     }
 }
