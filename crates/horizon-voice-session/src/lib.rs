@@ -43,6 +43,7 @@ pub enum SessionError {
     Handshake(HandshakeError),
     Crypto(horizon_voice_protocol::CryptoError),
     NotConnected,
+    NotReady,
     UdpEndpointNotAnnounced,
 }
 
@@ -53,6 +54,7 @@ impl std::fmt::Display for SessionError {
             Self::Handshake(error) => write!(f, "Plasmo Voice handshake failed: {error}"),
             Self::Crypto(error) => write!(f, "Plasmo Voice audio encryption failed: {error}"),
             Self::NotConnected => f.write_str("voice session has not started"),
+            Self::NotReady => f.write_str("voice session is not ready for UDP audio"),
             Self::UdpEndpointNotAnnounced => f.write_str("server has not announced a UDP endpoint"),
         }
     }
@@ -232,6 +234,9 @@ impl VoiceSession {
 
     /// Encrypt one Opus frame using the negotiated AES key.
     pub fn encrypt_audio_frame(&self, opus_frame: &[u8]) -> Result<Vec<u8>, SessionError> {
+        if self.state != VoiceSessionState::Ready {
+            return Err(SessionError::NotReady);
+        }
         let config = self.config.as_ref().ok_or(SessionError::NotConnected)?;
         horizon_voice_protocol::encrypt_payload(config.encryption_key(), opus_frame)
             .map_err(SessionError::Crypto)
@@ -239,6 +244,9 @@ impl VoiceSession {
 
     /// Decode and decrypt one incoming UDP datagram after checking its session secret.
     pub fn decode_audio_datagram(&self, bytes: &[u8]) -> Result<Datagram, SessionError> {
+        if self.state != VoiceSessionState::Ready {
+            return Err(SessionError::NotReady);
+        }
         let endpoint = self.endpoint.as_ref().ok_or(SessionError::UdpEndpointNotAnnounced)?;
         let mut packet = Datagram::decode(bytes, &endpoint.secret)?;
         if let Some(config) = self.config.as_ref() {
