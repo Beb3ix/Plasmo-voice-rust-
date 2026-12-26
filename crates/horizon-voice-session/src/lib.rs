@@ -19,7 +19,7 @@ pub enum VoiceSessionState {
 }
 
 /// Work the host must perform after handling a control-channel packet.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum SessionAction {
     /// Send these bytes on the Minecraft custom-payload channel
     /// `plasmo:voice/v2`.
@@ -32,6 +32,8 @@ pub enum SessionAction {
     },
     /// A valid encrypted voice configuration has been negotiated.
     Configured,
+    /// A valid control packet that belongs to the host's player/source model.
+    ControlEvent(ControlPacket),
 }
 
 /// Errors from control-session processing.
@@ -39,6 +41,7 @@ pub enum SessionAction {
 pub enum SessionError {
     Protocol(horizon_voice_protocol::DecodeError),
     Handshake(HandshakeError),
+    Crypto(horizon_voice_protocol::CryptoError),
     NotConnected,
     UdpEndpointNotAnnounced,
     UnexpectedPacket,
@@ -49,6 +52,7 @@ impl std::fmt::Display for SessionError {
         match self {
             Self::Protocol(error) => write!(f, "invalid Plasmo Voice control packet: {error}"),
             Self::Handshake(error) => write!(f, "Plasmo Voice handshake failed: {error}"),
+            Self::Crypto(error) => write!(f, "Plasmo Voice audio encryption failed: {error}"),
             Self::NotConnected => f.write_str("voice session has not started"),
             Self::UdpEndpointNotAnnounced => f.write_str("server has not announced a UDP endpoint"),
             Self::UnexpectedPacket => f.write_str("unexpected Plasmo Voice control packet"),
@@ -61,6 +65,7 @@ impl std::error::Error for SessionError {
         match self {
             Self::Protocol(error) => Some(error),
             Self::Handshake(error) => Some(error),
+            Self::Crypto(error) => Some(error),
             _ => None,
         }
     }
@@ -187,8 +192,7 @@ impl VoiceSession {
                 self.refresh_state();
                 actions.push(SessionAction::Configured);
             }
-            ControlPacket::Unknown { .. } => {}
-            _ => return Err(SessionError::UnexpectedPacket),
+            other => actions.push(SessionAction::ControlEvent(other)),
         }
         Ok(actions)
     }
@@ -229,9 +233,7 @@ impl VoiceSession {
     pub fn encrypt_audio_frame(&self, opus_frame: &[u8]) -> Result<Vec<u8>, SessionError> {
         let config = self.config.as_ref().ok_or(SessionError::NotConnected)?;
         horizon_voice_protocol::encrypt_payload(config.encryption_key(), opus_frame)
-            .map_err(|error| SessionError::Protocol(
-                horizon_voice_protocol::DecodeError::InvalidLength(error.to_string().len())
-            ))
+            .map_err(SessionError::Crypto)
     }
 
     /// Decode and decrypt one incoming UDP datagram after checking its session secret.
@@ -246,9 +248,7 @@ impl VoiceSession {
                         config.encryption_key(),
                         &frame.data,
                     )
-                    .map_err(|error| SessionError::Protocol(
-                        horizon_voice_protocol::DecodeError::InvalidLength(error.to_string().len())
-                    ))?;
+                    .map_err(SessionError::Crypto)?;
                 }
                 horizon_voice_protocol::VoicePacket::Ping { .. }
                 | horizon_voice_protocol::VoicePacket::SelfAudioInfo { .. } => {}
