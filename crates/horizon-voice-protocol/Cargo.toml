@@ -13,6 +13,7 @@ getrandom = "0.3"
 md-5 = "0.10.6"
 rand = "0.8.5"
 rsa = "0.9.8"
+zeroize = "1.8"
 
 [lints]
 workspace = true
