@@ -1,3 +1,6 @@
+mod handshake;
+pub use handshake::{HandshakeError, NegotiatedVoiceConfig, VoiceHandshake};
+
 //! Byte-level Plasmo Voice 2.2.x UDP framing.
 //!
 //! Plasmo Voice 2.2.x wire format, UDP transport and negotiated audio encryption.
