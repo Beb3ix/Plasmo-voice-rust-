@@ -1,0 +1,17 @@
+[workspace]
+members = [
+    "crates/horizon-voice-protocol",
+    "crates/horizon-voice-audio",
+]
+resolver = "2"
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+rust-version = "1.85"
+
+[workspace.lints.clippy]
+too_many_arguments = "allow"
+type_complexity = "allow"
+needless_range_loop = "allow"
+large_enum_variant = "allow"
