@@ -175,11 +175,13 @@ impl VoiceHandshake {
         }
 
         let private_key = self.private_key.as_ref().ok_or(HandshakeError::Decryption)?;
-        let encryption_key = private_key
+        let mut encryption_key = private_key
             .decrypt(Pkcs1v15Encrypt, &encryption.encrypted_key)
             .map_err(|_| HandshakeError::Decryption)?;
         if !matches!(encryption_key.len(), 16 | 24 | 32) {
-            return Err(HandshakeError::InvalidAesKeyLength(encryption_key.len()));
+            let length = encryption_key.len();
+            encryption_key.zeroize();
+            return Err(HandshakeError::InvalidAesKeyLength(length));
         }
         if !(8_000..=192_000).contains(&sample_rate) {
             return Err(HandshakeError::Protocol(DecodeError::InvalidLength(
