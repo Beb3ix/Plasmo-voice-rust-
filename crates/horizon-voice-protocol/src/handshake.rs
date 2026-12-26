@@ -179,7 +179,7 @@ impl VoiceHandshake {
                 sample_rate.max(0) as usize,
             )));
         }
-        if !(576..=65_507).contains(&mtu_size) {
+        if !(1..=65_507).contains(&mtu_size) {
             return Err(HandshakeError::Protocol(DecodeError::InvalidLength(
                 mtu_size.max(0) as usize,
             )));
@@ -212,6 +212,7 @@ impl VoiceHandshake {
 mod tests {
     use super::*;
     use crate::EncryptionInfo;
+    use rsa::{pkcs8::DecodePublicKey, traits::PublicKeyParts};
     use std::collections::BTreeMap;
 
     #[test]
