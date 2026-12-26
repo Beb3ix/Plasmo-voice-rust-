@@ -1,10 +1,10 @@
-mod handshake;
-pub use handshake::{HandshakeError, NegotiatedVoiceConfig, VoiceHandshake};
-
 //! Byte-level Plasmo Voice 2.2.x UDP framing.
 //!
 //! Plasmo Voice 2.2.x wire format, UDP transport and negotiated audio encryption.
 //! Audio capture, Opus encoding/decoding and playback remain in the native client.
+
+mod handshake;
+pub use handshake::{HandshakeError, NegotiatedVoiceConfig, VoiceHandshake};
 use std::fmt;
 
 pub const MAGIC: u32 = 0x4e90_04e9;
