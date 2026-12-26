@@ -54,7 +54,6 @@ impl std::fmt::Display for SessionError {
             Self::Crypto(error) => write!(f, "Plasmo Voice audio encryption failed: {error}"),
             Self::NotConnected => f.write_str("voice session has not started"),
             Self::UdpEndpointNotAnnounced => f.write_str("server has not announced a UDP endpoint"),
-            Self::UnexpectedPacket => f.write_str("unexpected Plasmo Voice control packet"),
         }
     }
 }
