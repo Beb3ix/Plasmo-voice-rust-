@@ -11,7 +11,8 @@ This repository extracts the protocol and audio crates from the Horizon iOS inte
 - [x] RSA-2048 PlayerInfo key exchange and ConfigPacket AES-key negotiation
 - [x] Opus frame encoding/decoding and bounded jitter buffering
 - [x] Protocol and audio unit tests
-- [ ] Complete control-channel lifecycle and UDP session state machine
+- [x] Initial control-channel lifecycle and UDP session state machine
+- [ ] Full player/source metadata model and production UDP transport
 - [ ] Production UDP transport/session management
 - [ ] Microphone capture and speaker playback on iOS
 - [ ] Push-to-talk, mute/deafen and user-facing settings
@@ -24,6 +25,7 @@ This repository extracts the protocol and audio crates from the Horizon iOS inte
 
 - `crates/horizon-voice-protocol` — Plasmo Voice UDP packet structures, serialization and crypto primitives.
 - `crates/horizon-voice-audio` — Opus framing, encoder/decoder wrappers and jitter buffer.
+- `crates/horizon-voice-session` — transport-independent control-channel state machine, UDP lifecycle actions and encrypted datagram helpers.
 - `docs/` — protocol, platform and integration notes.
 
 ## Requirements
