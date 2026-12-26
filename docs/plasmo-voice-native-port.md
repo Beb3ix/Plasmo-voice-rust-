@@ -45,6 +45,17 @@ The portable `horizon-voice-protocol` crate now exposes `VoiceHandshake`. It han
 
 The handshake drops its private key after successful config processing and on explicit reset. Debug output redacts negotiated key material. The transport adapter must still open the announced UDP endpoint, run the ping exchange, and bind the returned session config to the socket lifecycle. This portable API does not claim that the full end-to-end handshake has been tested against a live Paper server.
 
+## Portable control-session layer
+
+The new `horizon-voice-session` crate separates protocol negotiation from Horizon's game loop and platform sockets. The host calls `VoiceSession::begin` after registering `plasmo:voice/v2`, forwards each serverbound custom-payload body to `handle_control_payload`, and executes the returned actions:
+
+- `SendControlPayload` sends the RSA PlayerInfo response on the Minecraft connection.
+- `OpenUdp` asks the host to connect a UDP socket to the announced host/port and retain the per-session secret.
+- `Configured` signals that the AES key and server voice parameters have been negotiated.
+- `ControlEvent` forwards player/source/activation/source-line metadata to the host's game model.
+
+The host reports successful or lost UDP transport with `mark_udp_connected` and `mark_udp_disconnected`. The session reaches `Ready` only after both a valid ConfigPacket and a successful UDP connection. Audio helpers validate the datagram secret and encrypt/decrypt only the audio-frame payload. The host still owns socket I/O, ping timing, microphone devices, Opus scheduling and spatial playback.
+
 ## Proposed architecture
 
 1. **Protocol crate** — Rust packet serializers/deserializers, TCP packet IDs, UDP framing, UUID byte order, bounded lengths, sequence numbers and golden test vectors.
