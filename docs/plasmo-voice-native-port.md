@@ -34,6 +34,17 @@ Conclusion: a Native HMOD is a technically valid transport layer for receive-sid
 
 These details must be checked against the exact 2.2.1 source and packet serializers before implementation is considered interoperable.
 
+## Standalone handshake API
+
+The portable `horizon-voice-protocol` crate now exposes `VoiceHandshake`. It handles the Plasmo Voice 2.2.x RSA portion of the control-channel negotiation:
+
+1. On `PlayerInfoRequest`, generate an ephemeral RSA-2048 key pair.
+2. Encode the public key as X.509 SubjectPublicKeyInfo and build the serverbound PlayerInfo packet (ID 10).
+3. On `ConfigEnvelope`, require `AES/CBC/PKCS5Padding`, decrypt the negotiated key with RSAES-PKCS1-v1_5, and accept only 128-, 192- or 256-bit AES keys.
+4. Return a `NegotiatedVoiceConfig` containing the bounded server parameters, activation/source-line metadata, permissions and the negotiated key.
+
+The handshake drops its private key after successful config processing and on explicit reset. Debug output redacts negotiated key material. The transport adapter must still open the announced UDP endpoint, run the ping exchange, and bind the returned session config to the socket lifecycle. This portable API does not claim that the full end-to-end handshake has been tested against a live Paper server.
+
 ## Proposed architecture
 
 1. **Protocol crate** — Rust packet serializers/deserializers, TCP packet IDs, UDP framing, UUID byte order, bounded lengths, sequence numbers and golden test vectors.
