@@ -142,7 +142,7 @@ impl Datagram {
             out.extend_from_slice(&self.header.timestamp_ms.to_be_bytes());
             out.extend_from_slice(&time_ms.to_be_bytes());
             if let Some((host, port)) = server {
-                if host.len() > 255 || host.chars().any(|ch| !ch.is_ascii()) {
+                if host.len() > 255 || !host.is_ascii() {
                     return Err(DecodeError::InvalidUtf);
                 }
                 out.extend_from_slice(&(host.len() as u16).to_be_bytes());
