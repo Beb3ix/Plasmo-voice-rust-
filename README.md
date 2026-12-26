@@ -7,10 +7,11 @@ This repository extracts the protocol and audio crates from the Horizon iOS inte
 ## Current status
 
 - [x] UDP packet framing and protocol primitives
-- [x] AES-128-CBC packet encryption/decryption primitives
+- [x] AES-128/192/256-CBC packet encryption/decryption primitives
+- [x] RSA-2048 PlayerInfo key exchange and ConfigPacket AES-key negotiation
 - [x] Opus frame encoding/decoding and bounded jitter buffering
 - [x] Protocol and audio unit tests
-- [ ] Complete control-channel handshake and lifecycle
+- [ ] Complete control-channel lifecycle and UDP session state machine
 - [ ] Production UDP transport/session management
 - [ ] Microphone capture and speaker playback on iOS
 - [ ] Push-to-talk, mute/deafen and user-facing settings
