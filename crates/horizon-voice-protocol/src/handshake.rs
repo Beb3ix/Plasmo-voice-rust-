@@ -5,6 +5,7 @@
 
 use rand::rngs::OsRng;
 use rsa::{Pkcs1v15Encrypt, RsaPrivateKey, pkcs8::EncodePublicKey};
+use zeroize::Zeroize;
 
 use crate::{CodecInfo, ControlPacket, DecodeError, VoiceActivation, VoiceSourceLine};
 
@@ -79,8 +80,14 @@ impl NegotiatedVoiceConfig {
     }
 
     /// Consume the config and return the negotiated AES key.
-    pub fn into_encryption_key(self) -> Vec<u8> {
-        self.encryption_key
+    pub fn into_encryption_key(mut self) -> Vec<u8> {
+        std::mem::take(&mut self.encryption_key)
+    }
+}
+
+impl Drop for NegotiatedVoiceConfig {
+    fn drop(&mut self) {
+        self.encryption_key.zeroize();
     }
 }
 
