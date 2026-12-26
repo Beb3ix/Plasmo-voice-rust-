@@ -44,7 +44,6 @@ pub enum SessionError {
     Crypto(horizon_voice_protocol::CryptoError),
     NotConnected,
     UdpEndpointNotAnnounced,
-    UnexpectedPacket,
 }
 
 impl std::fmt::Display for SessionError {
@@ -212,6 +211,9 @@ impl VoiceSession {
 
     /// Notify the state machine that the UDP transport was lost.
     pub fn mark_udp_disconnected(&mut self) {
+        if self.state == VoiceSessionState::Disconnected {
+            return;
+        }
         self.udp_ready = false;
         self.refresh_state();
     }
@@ -276,6 +278,9 @@ impl VoiceSession {
     }
 
     fn refresh_state(&mut self) {
+        if self.state == VoiceSessionState::Disconnected {
+            return;
+        }
         self.state = if self.config.is_some() && self.endpoint.is_some() && self.udp_ready {
             VoiceSessionState::Ready
         } else if self.config.is_some() {
