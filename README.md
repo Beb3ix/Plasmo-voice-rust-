@@ -12,8 +12,8 @@ This repository extracts the protocol and audio crates from the Horizon iOS inte
 - [x] Opus frame encoding/decoding and bounded jitter buffering
 - [x] Protocol and audio unit tests
 - [x] Initial control-channel lifecycle and UDP session state machine
-- [ ] Full player/source metadata model and production UDP transport
-- [ ] Production UDP transport/session management
+- [x] Connected non-blocking UDP socket adapter for server-announced endpoints
+- [ ] Full player/source metadata model, ping/keepalive and production session management
 - [ ] Microphone capture and speaker playback on iOS
 - [ ] Push-to-talk, mute/deafen and user-facing settings
 - [ ] End-to-end interoperability test against an unmodified Paper + Plasmo Voice server
@@ -26,6 +26,7 @@ This repository extracts the protocol and audio crates from the Horizon iOS inte
 - `crates/horizon-voice-protocol` — Plasmo Voice UDP packet structures, serialization and crypto primitives.
 - `crates/horizon-voice-audio` — Opus framing, encoder/decoder wrappers and jitter buffer.
 - `crates/horizon-voice-session` — transport-independent control-channel state machine, UDP lifecycle actions and encrypted datagram helpers.
+- `crates/horizon-voice-udp` — non-blocking connected UDP socket, encrypted PlayerAudio send path and authenticated/decrypted receive path.
 - `docs/` — protocol, platform and integration notes.
 
 ## Requirements
@@ -44,7 +45,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 The target is the original Plasmo Voice 2.2.x server protocol on Paper. No server-side Horizon plugin or protocol modification is intended.
 
-The iOS/Horizon host integration (microphone permission, audio session, UDP socket lifecycle and in-game Voice panel) is tracked separately from these portable crates and will be brought into this repository as it is decoupled from Horizon's client workspace.
+The UDP crate now owns the portable socket mechanics, but the host still owns polling cadence, reconnect policy, ping/keepalive scheduling, microphone permission, audio session, device capture/playback and the in-game Voice panel. These are not yet wired into Horizon.
 
 ## License
 
