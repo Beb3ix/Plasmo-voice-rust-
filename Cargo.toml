@@ -3,6 +3,7 @@ members = [
     "crates/horizon-voice-protocol",
     "crates/horizon-voice-audio",
     "crates/horizon-voice-session",
+    "crates/horizon-voice-udp",
 ]
 resolver = "2"
 
