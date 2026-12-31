@@ -1,16 +1,16 @@
 //! Minimal Horizon native-mod prototype for the Plasmo Voice HUD.
 //!
-//! This validates the native mod entrypoint, HUD drawing and a touch-operable
+//! It validates the native mod entrypoint, HUD drawing and a touch-operable
 //! diagnostic panel. It does not start audio capture or the Plasmo network yet.
 
 use mod_api::client::widgets::{Button, Outcome, WidgetId, Widgets};
 use mod_api::{
-    self, ClientHost, ClientTickPreEvent, GuiRenderPostEvent, Hooks, InputKeyEvent, KeyAction, Flow,
-    ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
+    self, ClientHost, ClientTickPreEvent, Flow, GuiRenderPostEvent, Hooks, InputKeyEvent,
+    KeyAction, ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
     ScreenRenderPostEvent, Text,
 };
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 const PANEL_ID: &str = "plasmo_voice";
 
@@ -69,15 +69,14 @@ impl Hooks for PlasmoVoiceMod {
         let [width, _height] = event.batch.size();
         let x = (width - 112.0).max(8.0);
         let y = 12.0;
-
         event.batch.fill([x, y, 104.0, 24.0], 0xD91A2030);
         event.batch.fill([x, y, 3.0, 24.0], 0xFF65D7A0);
         event.batch.text("VOICE", [x + 12.0, y + 5.0], 0xFFFFFFFF, true);
         event.batch.text("F8", [x + 70.0, y + 6.0], 0xFFB8C4D8, false);
     }
 
-    /// Open the test panel. A future mobile HUD hit-test will call the same
-    /// panel-open path when the on-screen Voice badge is tapped.
+    /// Desktop diagnostic opener. Mobile will use the same panel from a HUD
+    /// pointer/touch hit-test once the host input hook is wired.
     fn input_key(&self, host: &mut dyn ClientHost, event: &mut InputKeyEvent<'_>) {
         if event.action == KeyAction::Press && event.key == "key.keyboard.f8" && host.playing() {
             *self.panel.lock().unwrap() = None;
@@ -91,7 +90,8 @@ impl Hooks for PlasmoVoiceMod {
         }
     }
 
-    /// Draw a native screen whose controls can be pressed with touch or mouse.
+    /// The screen controls use Horizon's widget layer, so mouse and touch
+    /// presses follow the same UI path.
     fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
         if host.mod_screen() != Some(PANEL_ID) {
             return;
@@ -114,6 +114,9 @@ impl Hooks for PlasmoVoiceMod {
 
         let mut panel = self.panel.lock().unwrap();
         let panel = panel.get_or_insert_with(|| VoicePanel::new(width, panel_top));
+        let mic_enabled = *self.mic_test_enabled.lock().unwrap();
+        let status = if mic_enabled { "Mic test: ON" } else { "Mic test: OFF" };
+        event.draw.text(status, [panel_left + 14.0, panel_top + 62.0], 0xFFFFFFFF, false);
         let _ = panel.widgets.draw(&mut *event.draw, host, event.screen.mouse);
     }
 
