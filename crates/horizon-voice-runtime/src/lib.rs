@@ -557,6 +557,38 @@ impl VoiceAudioRouter {
     }
 }
 
+/// Local microphone transmission gate. The host updates these flags from
+/// mute controls and push-to-talk input; no audio is encoded while the gate is closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VoiceTransmitGate {
+    voice_enabled: bool,
+    microphone_muted: bool,
+    push_to_talk_required: bool,
+    push_to_talk_pressed: bool,
+}
+impl Default for VoiceTransmitGate {
+    fn default() -> Self {
+        Self {
+            voice_enabled: true,
+            microphone_muted: false,
+            push_to_talk_required: false,
+            push_to_talk_pressed: false,
+        }
+    }
+}
+impl VoiceTransmitGate {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_voice_enabled(&mut self, enabled: bool) { self.voice_enabled = enabled; }
+    pub fn set_microphone_muted(&mut self, muted: bool) { self.microphone_muted = muted; }
+    pub fn set_push_to_talk_required(&mut self, required: bool) { self.push_to_talk_required = required; }
+    pub fn set_push_to_talk_pressed(&mut self, pressed: bool) { self.push_to_talk_pressed = pressed; }
+    pub fn is_open(&self) -> bool {
+        self.voice_enabled
+            && !self.microphone_muted
+            && (!self.push_to_talk_required || self.push_to_talk_pressed)
+    }
+}
+
 /// Errors from microphone PCM framing and UDP transmission.
 #[derive(Debug)]
 pub enum CapturePipelineError {
@@ -667,6 +699,26 @@ impl VoiceCapturePipeline {
     ) -> Result<usize, CapturePipelineError> {
         let frames = self.encode_input(input_pcm)?;
         self.send_frames(&frames, transport, session, activation_id, distance, timestamp_ms)
+    }
+
+    /// Encode and send only while the local transmit gate is open.
+    /// A closed gate does not consume PCM or advance the sequence counter.
+    pub fn process_and_send_gated(
+        &mut self,
+        gate: &VoiceTransmitGate,
+        input_pcm: &[f32],
+        transport: &UdpVoiceTransport,
+        session: &VoiceSession,
+        activation_id: [u8; 16],
+        distance: i16,
+        timestamp_ms: i64,
+    ) -> Result<usize, CapturePipelineError> {
+        if !gate.is_open() {
+            return Ok(0);
+        }
+        self.process_and_send(
+            input_pcm, transport, session, activation_id, distance, timestamp_ms,
+        )
     }
 
     /// Build the TCP PlayerAudioEnd packet to send after stopping capture.
@@ -1094,6 +1146,23 @@ mod tests {
         router.register_source(source_info(source_id, true, player), 2).unwrap();
         router.apply_control_packet(&ControlPacket::SourceLineUnregister([0x22; 16]), 3).unwrap();
         assert_eq!(router.source_count(), 0);
+    }
+
+    #[test]
+    fn transmit_gate_combines_voice_mute_and_push_to_talk_state() {
+        let mut gate = VoiceTransmitGate::new();
+        assert!(gate.is_open());
+        gate.set_push_to_talk_required(true);
+        assert!(!gate.is_open());
+        gate.set_push_to_talk_pressed(true);
+        assert!(gate.is_open());
+        gate.set_microphone_muted(true);
+        assert!(!gate.is_open());
+        gate.set_microphone_muted(false);
+        gate.set_voice_enabled(false);
+        assert!(!gate.is_open());
+        gate.set_voice_enabled(true);
+        assert!(gate.is_open());
     }
 
     #[test]
