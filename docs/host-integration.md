@@ -37,22 +37,22 @@ The router maintains independent decoders and jitter buffers. `runtime.set_playe
 
 ## 4. Transmit microphone audio
 
-The platform audio backend must obtain permission and capture PCM. Feed f32 PCM chunks to `VoiceCapturePipeline::process_and_send` from a bounded worker, not directly from a real-time audio callback. Provide the selected activation UUID, activation distance and current timestamp.
+The platform audio backend must obtain permission and capture PCM. Feed f32 PCM chunks to `VoiceCapturePipeline::process_and_send_gated` from a bounded worker, not directly from a real-time audio callback. Keep a `VoiceTransmitGate` updated from voice-disable, microphone mute and push-to-talk input; when it is closed, PCM is not encoded and the sequence counter does not advance. Provide the selected activation UUID, activation distance and current timestamp.
 
-When capture stops:
+When the transmit gate transitions from open to closed or capture stops:
 
 1. Send `capture.end_payload(activation_id, distance)` over the Minecraft control channel if it returns a payload.
 2. Send `runtime.session().player_state_payload(voice_disabled, microphone_muted)` as appropriate.
 3. Stop the device capture stream immediately on mute, disconnect, interruption or permission revocation.
 
-`VoiceCapturePipeline` performs resampling, 20 ms framing, Opus encoding, sequence assignment and encrypted UDP transmission. It does not open the microphone device.
+`VoiceTransmitGate` implements voice-disable, mute and push-to-talk gating. `VoiceCapturePipeline` performs resampling, 20 ms framing, Opus encoding, sequence assignment and encrypted UDP transmission. It does not open the microphone device.
 
 ## Not implemented by this workspace
 
 - Horizon packet-event and socket API adapter.
 - iOS microphone permission flow and physical-device capture backend.
 - Output device, spatial mixer, listener position and world/entity position resolution.
-- Push-to-talk, voice activity detection, mute/deafen UI, per-player volume and route changes.
+- Voice activity detection, mute/deafen and push-to-talk UI, per-player volume and route changes.
 - Automatic reconnect/resynchronization and real Paper-server interoperability test.
 
 Do not treat passing Rust tests as proof of end-to-end Plasmo Voice compatibility. The acceptance test remains a real Paper server running the target Plasmo Voice 2.2.x plugin, with a reference client speaking and listening in both directions.
