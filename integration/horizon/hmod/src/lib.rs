@@ -41,6 +41,7 @@ struct PlasmoVoiceMod {
     panel: Mutex<Option<VoicePanel>>,
     mic_test_enabled: Mutex<bool>,
     close_requested: AtomicBool,
+    hud_button_rect: Mutex<[f32; 4]>,
 }
 
 impl PlasmoVoiceMod {
@@ -69,6 +70,7 @@ impl Hooks for PlasmoVoiceMod {
         let [width, _height] = event.batch.size();
         let x = (width - 112.0).max(8.0);
         let y = 12.0;
+        *self.hud_button_rect.lock().unwrap() = [x, y, 104.0, 24.0];
         event.batch.fill([x, y, 104.0, 24.0], 0xD91A2030);
         event.batch.fill([x, y, 3.0, 24.0], 0xFF65D7A0);
         event.batch.text("VOICE", [x + 12.0, y + 5.0], 0xFFFFFFFF, true);
@@ -88,9 +90,8 @@ impl Hooks for PlasmoVoiceMod {
         }
 
         let [x, y] = host.cursor();
-        let [width, _height] = host.window_size();
-        let left = (width - 112.0).max(8.0);
-        if (left..=left + 104.0).contains(&x) && (12.0..=36.0).contains(&y) {
+        let [left, top, width, height] = *self.hud_button_rect.lock().unwrap();
+        if (left..=left + width).contains(&x) && (top..=top + height).contains(&y) {
             *self.panel.lock().unwrap() = None;
             host.mod_screen_open(PANEL_ID);
             return Flow::Cancel;
