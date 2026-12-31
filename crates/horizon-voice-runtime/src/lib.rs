@@ -263,7 +263,7 @@ impl VoiceAudioRouter {
                 _ => None,
             };
             (owner == Some(*player_id)).then_some(*id)
-        }).copied().collect::<Vec<_>>();
+        }).collect::<Vec<_>>();
         for id in ids { self.set_source_muted(&id, muted)?; }
         Ok(())
     }
