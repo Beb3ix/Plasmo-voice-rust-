@@ -302,6 +302,18 @@ mod tests {
         let (length, _) = server.recv_from(&mut buffer).unwrap();
         let reply = Datagram::decode(&buffer[..length], &secret).unwrap();
         assert!(matches!(reply.packet, VoicePacket::Ping { server: None, .. }));
+
+        let next_ping = Datagram {
+            header: Header { kind: PacketKind::Ping, secret, timestamp_ms: 1_002 },
+            packet: VoicePacket::Ping { time_ms: 1_002, server: None },
+        }.encode().unwrap();
+        server.send_to(&next_ping, client_addr).unwrap();
+        assert_eq!(
+            transport.try_recv(&session, 1_002).unwrap(),
+            Some(UdpEvent::KeepAlive)
+        );
+        let _ = server.recv_from(&mut buffer).unwrap();
+
         assert_eq!(transport.tick(&session, 8_002).unwrap(), UdpHealth::Degraded);
         assert_eq!(transport.tick(&session, 31_002).unwrap(), UdpHealth::TimedOut);
     }
