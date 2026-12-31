@@ -9,7 +9,7 @@ use mod_api::{
     KeyAction, MouseButtonPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
     ScreenRenderPostEvent, Text,
 };
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 const PANEL_ID: &str = "plasmo_voice";
@@ -39,6 +39,8 @@ struct PlasmoVoiceMod {
     hud_button_rect: Mutex<[f32; 4]>,
     udp_socket: Mutex<Option<std::sync::Arc<dyn mod_api::UdpDatagramSocket>>>,
     udp_error: Mutex<Option<String>>,
+    udp_datagrams_received: AtomicUsize,
+    udp_last_source: Mutex<Option<String>>,
 }
 
 impl PlasmoVoiceMod {
@@ -116,6 +118,18 @@ impl Hooks for PlasmoVoiceMod {
                 Err(error) => *self.udp_error.lock().unwrap() = Some(format!("{error:?}")),
             }
         }
+
+        // Drain the Horizon socket every client tick. Keep only bounded diagnostic
+        // metadata; never retain or log raw voice datagrams.
+        if let Some(socket) = self.udp_socket.lock().unwrap().as_ref() {
+            let datagrams = socket.poll();
+            if !datagrams.is_empty() {
+                self.udp_datagrams_received.fetch_add(datagrams.len(), Ordering::Relaxed);
+                if let Some(last) = datagrams.last() {
+                    *self.udp_last_source.lock().unwrap() = Some(last.source.clone());
+                }
+            }
+        }
     }
 
     /// The screen controls use Horizon's widget layer, so mouse and touch
@@ -159,6 +173,13 @@ impl Hooks for PlasmoVoiceMod {
             "UDP: opening...".to_owned()
         };
         event.draw.text(&udp_status, [panel_left + 14.0, panel_top + 82.0], 0xFFB8C4D8, false);
+        let received = self.udp_datagrams_received.load(Ordering::Relaxed);
+        event.draw.text(
+            &format!("UDP received: {received} datagrams"),
+            [panel_left + 14.0, panel_top + 100.0],
+            0xFFB8C4D8,
+            false,
+        );
         let _ = panel.widgets.draw(&mut *event.draw, host, event.screen.mouse);
     }
 
