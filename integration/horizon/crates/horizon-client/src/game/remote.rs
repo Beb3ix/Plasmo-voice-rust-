@@ -1437,6 +1437,28 @@ impl Game<'_> {
                                 remote.voice_capture_encoder = None;
                             }
                             self.voice_mic_enabled = false;
+
+                            // The Horizon decoder and capture encoder currently operate at
+                            // 48 kHz Opus. Do not silently decode an unsupported server codec
+                            // or sample rate as if it were Opus/48 kHz.
+                            if sample_rate != 48_000 {
+                                log::warn!(
+                                    "Horizon: unsupported Plasmo Voice sample rate {sample_rate}; expected 48000 Hz"
+                                );
+                                remote.voice_rsa = None;
+                                continue;
+                            }
+                            if let Some(codec) = codec_info.as_ref()
+                                && !codec.name.eq_ignore_ascii_case("opus")
+                            {
+                                log::warn!(
+                                    "Horizon: unsupported Plasmo Voice codec {}; expected opus",
+                                    codec.name
+                                );
+                                remote.voice_rsa = None;
+                                continue;
+                            }
+
                             remote.voice_activations = activations
                                 .into_iter()
                                 .map(|activation| (activation.id(), activation))
@@ -1462,6 +1484,7 @@ impl Game<'_> {
                                 log::warn!(
                                     "Horizon: Plasmo Voice server sent a config without encryption"
                                 );
+                                remote.voice_rsa = None;
                                 continue;
                             };
                             if encryption.algorithm != "AES/CBC/PKCS5Padding" {
@@ -1469,9 +1492,12 @@ impl Game<'_> {
                                     "Horizon: unsupported Plasmo Voice encryption algorithm {}",
                                     encryption.algorithm
                                 );
+                                remote.voice_rsa = None;
                                 continue;
                             }
-                            let Some(key) = remote.voice_rsa.as_ref() else {
+                            // The RSA private key is single-use: drop it after this config
+                            // attempt rather than retaining key material for the whole session.
+                            let Some(key) = remote.voice_rsa.take() else {
                                 log::warn!(
                                     "Horizon: Plasmo Voice config arrived without an RSA private key"
                                 );
