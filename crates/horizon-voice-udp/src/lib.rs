@@ -63,7 +63,7 @@ pub enum UdpEvent {
 }
 
 /// Non-blocking UDP socket connected to the server-announced voice endpoint.
-/// Call session.mark_udp_connected() after construction, then poll tick() and try_recv().
+/// Call session.mark_udp_socket_open() after construction; wait for UdpEvent::Connected before marking the session ready.
 pub struct UdpVoiceTransport {
     socket: UdpSocket,
     peer: SocketAddr,
@@ -275,7 +275,7 @@ mod tests {
         session.handle_control_payload(&connection, "26.3", "2.2.1").unwrap();
 
         let mut transport = UdpVoiceTransport::connect(&session).unwrap();
-        session.mark_udp_connected().unwrap();
+        session.mark_udp_socket_open().unwrap();
         assert_eq!(transport.tick(&session, 1_000).unwrap(), UdpHealth::Connecting);
 
         let mut buffer = [0u8; 4096];
@@ -296,6 +296,7 @@ mod tests {
             transport.try_recv(&session, 1_001).unwrap(),
             Some(UdpEvent::Connected)
         );
+        session.mark_udp_connected().unwrap();
         assert_eq!(transport.health(1_001), UdpHealth::Connected);
 
         let (length, _) = server.recv_from(&mut buffer).unwrap();
