@@ -4,7 +4,7 @@
 //! SourceInfo control packets. Call next_playout() once per 20 ms audio slot
 //! for each active source; the host remains responsible for spatial mixing.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 
 use horizon_voice_audio::{
     AudioError, InsertResult, JitterBuffer, PlayoutFrame, VoiceCaptureEncoder, VoiceDecoder, FRAME_SAMPLES,
@@ -54,6 +54,7 @@ fn hex_id(id: &[u8; 16]) -> String {
 pub enum RouteResult {
     Queued(InsertResult),
     BufferedUntilSourceInfo,
+    DroppedStaleSourceState,
     Ignored,
 }
 
@@ -162,6 +163,7 @@ struct PendingSource {
 pub struct VoiceAudioRouter {
     sources: HashMap<[u8; 16], SourceStream>,
     pending: HashMap<[u8; 16], PendingSource>,
+    refresh_requests: BTreeSet<[u8; 16]>,
 }
 impl VoiceAudioRouter {
     pub fn new() -> Self { Self::default() }
@@ -172,7 +174,9 @@ impl VoiceAudioRouter {
     /// Return source IDs that need a TCP SourceInfoRequest. Each pending source
     /// is returned once; it becomes eligible again only after its buffer expires.
     pub fn take_source_info_requests(&mut self) -> Vec<[u8; 16]> {
-        let mut requests = Vec::new();
+        let mut requests = std::mem::take(&mut self.refresh_requests)
+            .into_iter()
+            .collect::<Vec<_>>();
         for (source_id, pending) in &mut self.pending {
             if !pending.info_requested {
                 pending.info_requested = true;
@@ -226,6 +230,7 @@ impl VoiceAudioRouter {
         } else {
             self.sources.insert(id, SourceStream::new(info)?);
         }
+        self.refresh_requests.remove(&id);
         if let Some(pending) = self.pending.remove(&id) {
             if now_ms.saturating_sub(pending.created_at_ms) <= PENDING_SOURCE_TTL_MS {
                 for packet in pending.packets {
@@ -254,6 +259,15 @@ impl VoiceAudioRouter {
                     source_state: *source_state,
                 };
                 if self.sources.contains_key(source_id) {
+                    let state_diff = self.sources.get(source_id)
+                        .map(|source| source_state.wrapping_sub(source.info.state))
+                        .unwrap_or(0);
+                    if state_diff > 0 {
+                        self.refresh_requests.insert(*source_id);
+                    }
+                    if state_diff >= 10 {
+                        return Ok(RouteResult::DroppedStaleSourceState);
+                    }
                     let result = self.apply_pending(*source_id, pending)
                         .unwrap_or(InsertResult::Inserted);
                     Ok(RouteResult::Queued(result))
@@ -353,6 +367,7 @@ impl VoiceAudioRouter {
     pub fn remove_source(&mut self, source_id: &[u8; 16]) {
         self.sources.remove(source_id);
         self.pending.remove(source_id);
+        self.refresh_requests.remove(source_id);
     }
 
     pub fn remove_player(&mut self, player_id: &[u8; 16]) {
@@ -377,6 +392,7 @@ impl VoiceAudioRouter {
     pub fn clear(&mut self) {
         self.sources.clear();
         self.pending.clear();
+        self.refresh_requests.clear();
     }
 
     fn expire_pending(&mut self, now_ms: i64) {
@@ -687,6 +703,31 @@ mod tests {
         router.register_source(source_info(source_id, false, [0x44; 16]), 20).unwrap();
         assert_eq!(router.pending_source_count(), 0);
         assert!(router.contains_source(&source_id));
+    }
+
+    #[test]
+    fn source_state_mismatch_requests_metadata_and_drops_large_state_jumps() {
+        let mut router = VoiceAudioRouter::new();
+        let source_id = [0x4a; 16];
+        router.register_source(source_info(source_id, false, [0x44; 16]), 0).unwrap();
+        let mut stale = source_packet(source_id, 1, opus_frame());
+        if let VoicePacket::SourceAudio { source_state, .. } = &mut stale.packet {
+            *source_state = 20;
+        }
+        assert_eq!(
+            router.push_datagram(&stale, 10).unwrap(),
+            RouteResult::DroppedStaleSourceState
+        );
+        assert_eq!(router.take_source_info_requests(), vec![source_id]);
+        assert!(router.take_source_info_requests().is_empty());
+
+        let mut updated = source_info(source_id, false, [0x44; 16]);
+        updated.state = 20;
+        router.register_source(updated, 20).unwrap();
+        assert_eq!(
+            router.push_datagram(&stale, 21).unwrap(),
+            RouteResult::Queued(InsertResult::Inserted)
+        );
     }
 
     #[test]
