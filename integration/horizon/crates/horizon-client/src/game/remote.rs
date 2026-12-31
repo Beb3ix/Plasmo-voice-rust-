@@ -165,6 +165,7 @@ enum Received {
 /// Dedicated non-blocking-to-the-game-loop receive worker for encrypted voice UDP.
 struct VoiceUdpWorker {
     stop: Arc<AtomicBool>,
+    ready: Arc<AtomicBool>,
     packets: Receiver<horizon_voice_protocol::Datagram>,
     thread: Option<JoinHandle<()>>,
 }
@@ -174,6 +175,8 @@ impl VoiceUdpWorker {
         let socket = udp.try_clone_with_timeout(Duration::from_millis(100))?;
         let stop = Arc::new(AtomicBool::new(false));
         let thread_stop = stop.clone();
+        let ready = Arc::new(AtomicBool::new(false));
+        let thread_ready = ready.clone();
         let (sender, packets) = mpsc::sync_channel(128);
         let thread = thread::Builder::new()
             .name("horizon-voice-udp".into())
@@ -187,6 +190,7 @@ impl VoiceUdpWorker {
                     // marked connected after a stale UDP path.
                     if connected && last_server_packet.elapsed() >= Duration::from_secs(10) {
                         connected = false;
+                        thread_ready.store(false, Ordering::Release);
                         log::debug!(
                             "Horizon: Plasmo Voice UDP keepalive timed out; retrying handshake"
                         );
@@ -205,6 +209,7 @@ impl VoiceUdpWorker {
                                 horizon_voice_protocol::VoicePacket::Ping { .. }
                             ) {
                                 connected = true;
+                                thread_ready.store(true, Ordering::Release);
                                 if let Err(error) = socket.send_ping(false) {
                                     log::debug!(
                                         "Horizon: Plasmo Voice UDP ping reply failed: {error}"
@@ -236,9 +241,14 @@ impl VoiceUdpWorker {
             })?;
         Ok(Self {
             stop,
+            ready,
             packets,
             thread: Some(thread),
         })
+    }
+
+    fn is_connected(&self) -> bool {
+        self.ready.load(Ordering::Acquire)
     }
 
     fn drain(&self, limit: usize) -> Vec<horizon_voice_protocol::Datagram> {
@@ -7330,6 +7340,15 @@ impl horizon_client::interaction_input::InteractionWorld for RemoteInputWorld<'_
 }
 
 impl Remote {
+    /// Whether the encrypted UDP path has answered the Plasmo ping handshake.
+    pub(super) fn voice_udp_connected(&self) -> bool {
+        self.voice_udp.is_some()
+            && self.voice_aes_key.is_some()
+            && self.voice_udp_worker
+                .as_ref()
+                .is_some_and(VoiceUdpWorker::is_connected)
+    }
+
     /// Start encrypted UDP reception as soon as both the server socket and AES key exist.
     fn start_voice_udp_worker(&mut self) {
         if self.voice_udp_worker.is_some() {
