@@ -50,7 +50,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 The target is the original Plasmo Voice 2.2.x server protocol on Paper. No server-side Horizon plugin or protocol modification is intended.
 
-The portable runtime now joins control negotiation, UDP ping/keep-alive and per-source receive playout. The host still executes control-channel and UDP actions, polls the socket, feeds real microphone PCM into the capture pipeline, schedules 20 ms playout, resolves world positions, spatializes/mixes PCM, handles reconnect policy and owns microphone permission, audio session, device capture and the in-game Voice panel. The Horizon integration snapshot under `integration/horizon/` is reference-only and is not compiled by this workspace.
+The portable runtime now joins control negotiation, UDP socket-open/Ping readiness, keep-alive and per-source receive playout. The host still executes control-channel and UDP actions, polls the socket, feeds real microphone PCM into the capture pipeline, schedules 20 ms playout, resolves world positions, spatializes/mixes PCM, handles reconnect policy and owns microphone permission, audio session, device capture and the in-game Voice panel. The Horizon integration snapshot under `integration/horizon/` is reference-only and is not compiled by this workspace.
 
 ## License
 
