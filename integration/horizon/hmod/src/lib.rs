@@ -6,8 +6,8 @@
 use mod_api::client::widgets::{Button, Outcome, WidgetId, Widgets};
 use mod_api::{
     self, ClientHost, ClientTickPreEvent, ClientPacketEvent, Flow, GuiRenderPostEvent, Hooks, InputKeyEvent,
-    KeyAction, MouseButtonPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
-    ScreenRenderPostEvent, Text,
+    KeyAction, MouseButtonPreEvent, PayloadsClientHost, ScreenMouseButtonPressedPreEvent,
+    ScreenMouseButtonReleasedPreEvent, ScreenRenderPostEvent, Text,
 };
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -22,10 +22,10 @@ struct VoicePanel {
 
 impl VoicePanel {
     fn new(width: f32, height: f32, panel_top: f32) -> Self {
-        let left = (width / 2.0 - 104.0).max(8.0);
+        let left = (width / 2.0 - 116.0).max(8.0);
         let mut widgets = Widgets::new();
         let close = widgets.add_button(Button::new(
-            [left + 60.0, panel_top + 112.0, 88.0, 28.0],
+            [left + 72.0, panel_top + 138.0, 88.0, 20.0],
             Text::literal("Close"),
         ));
         Self { size: [width, height], widgets, close }
@@ -119,8 +119,27 @@ impl Hooks for PlasmoVoiceMod {
             host.mod_screen_close(PANEL_ID);
         }
 
-        // Open the mod-scoped UDP socket once. The actual Plasmo handshake is
-        // driven by the portable runtime in a later adapter step.
+        // Do not allocate a voice socket in menus or local singleplayer. The host
+        // reports Some(ConnectionType) only while a server connection is active.
+        if host.server_connection_type().is_none() {
+            let _ = self.udp_socket.lock().unwrap().take();
+            *self.udp_error.lock().unwrap() = None;
+            return;
+        }
+
+        // A socket closed by the old connection must not be reused after reconnect.
+        let socket_closed = self
+            .udp_socket
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|socket| socket.is_closed());
+        if socket_closed {
+            let _ = self.udp_socket.lock().unwrap().take();
+            *self.udp_error.lock().unwrap() = None;
+        }
+
+        // Open at most one mod-scoped socket for the active server connection.
         let needs_socket = self.udp_socket.lock().unwrap().is_none()
             && self.udp_error.lock().unwrap().is_none();
         if needs_socket {
@@ -173,32 +192,34 @@ impl Hooks for PlasmoVoiceMod {
             0xFFFFC080,
             false,
         );
-        let udp_status = if let Some(socket) = self.udp_socket.lock().unwrap().as_ref() {
+        let udp_status = if host.server_connection_type().is_none() {
+            "UDP: waiting for server connection".to_owned()
+        } else if let Some(socket) = self.udp_socket.lock().unwrap().as_ref() {
             format!("UDP ready: {}", socket.local_addr())
         } else if let Some(error) = self.udp_error.lock().unwrap().as_ref() {
             format!("UDP unavailable: {error}")
         } else {
             "UDP: opening...".to_owned()
         };
-        event.draw.text(&udp_status, [panel_left + 14.0, panel_top + 82.0], 0xFFB8C4D8, false);
+        event.draw.text(&udp_status, [panel_left + 14.0, panel_top + 78.0], 0xFFB8C4D8, false);
         let plasmo_payloads = self.plasmo_payloads_received.load(Ordering::Relaxed);
         event.draw.text(
             &format!("Plasmo channel packets: {plasmo_payloads}"),
-            [panel_left + 14.0, panel_top + 136.0],
+            [panel_left + 14.0, panel_top + 126.0],
             0xFFB8C4D8,
             false,
         );
         let payloads = self.custom_payloads_received.load(Ordering::Relaxed);
         event.draw.text(
             &format!("Play custom payloads: {payloads}"),
-            [panel_left + 14.0, panel_top + 118.0],
+            [panel_left + 14.0, panel_top + 110.0],
             0xFFB8C4D8,
             false,
         );
         let received = self.udp_datagrams_received.load(Ordering::Relaxed);
         event.draw.text(
             &format!("UDP received: {received} datagrams"),
-            [panel_left + 14.0, panel_top + 100.0],
+            [panel_left + 14.0, panel_top + 94.0],
             0xFFB8C4D8,
             false,
         );
