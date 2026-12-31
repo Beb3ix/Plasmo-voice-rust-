@@ -10,8 +10,9 @@ use horizon_voice_audio::{
     AudioError, InsertResult, JitterBuffer, PlayoutFrame, VoiceDecoder, FRAME_SAMPLES,
 };
 use horizon_voice_protocol::{
-    ControlPacket, VoicePacket, VoiceSourceExtra, VoiceSourceInfo,
+    ControlPacket, Datagram, VoicePacket, VoiceSourceExtra, VoiceSourceInfo,
 };
+use horizon_voice_session::{SessionAction, SessionError, VoiceSession};
 
 const MAX_PENDING_PACKETS_PER_SOURCE: usize = 8;
 const PENDING_SOURCE_TTL_MS: i64 = 5_000;
@@ -164,6 +165,7 @@ impl VoiceAudioRouter {
     pub fn new() -> Self { Self::default() }
     pub fn source_count(&self) -> usize { self.sources.len() }
     pub fn pending_source_count(&self) -> usize { self.pending.len() }
+    pub fn pending_source_ids(&self) -> impl Iterator<Item = &[u8; 16]> { self.pending.keys() }
     pub fn contains_source(&self, source_id: &[u8; 16]) -> bool { self.sources.contains_key(source_id) }
     pub fn source_ids(&self) -> impl Iterator<Item = &[u8; 16]> { self.sources.keys() }
 
@@ -363,6 +365,97 @@ impl VoiceAudioRouter {
         self.pending.retain(|_, source| {
             now_ms.saturating_sub(source.created_at_ms) <= PENDING_SOURCE_TTL_MS
         });
+    }
+}
+
+/// Error returned by the combined control/session/audio runtime.
+#[derive(Debug)]
+pub enum VoiceRuntimeError {
+    Session(SessionError),
+    Audio(RouterError),
+}
+impl std::fmt::Display for VoiceRuntimeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Session(error) => write!(f, "voice session: {error}"),
+            Self::Audio(error) => write!(f, "voice audio runtime: {error}"),
+        }
+    }
+}
+impl std::error::Error for VoiceRuntimeError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self { Self::Session(error) => Some(error), Self::Audio(error) => Some(error) }
+    }
+}
+impl From<SessionError> for VoiceRuntimeError {
+    fn from(value: SessionError) -> Self { Self::Session(value) }
+}
+impl From<RouterError> for VoiceRuntimeError {
+    fn from(value: RouterError) -> Self { Self::Audio(value) }
+}
+
+/// Portable facade joining the TCP control handshake to per-source UDP audio
+/// routing. The host still executes SendControlPayload/OpenUdp actions and
+/// owns the actual socket, audio devices, game clock and spatial mixer.
+pub struct VoiceRuntime {
+    session: VoiceSession,
+    audio: VoiceAudioRouter,
+}
+impl Default for VoiceRuntime {
+    fn default() -> Self { Self::new() }
+}
+impl VoiceRuntime {
+    pub fn new() -> Self {
+        Self { session: VoiceSession::new(), audio: VoiceAudioRouter::new() }
+    }
+
+    pub fn begin(&mut self) { self.audio.clear(); self.session.begin(); }
+    pub fn session(&self) -> &VoiceSession { &self.session }
+    pub fn session_mut(&mut self) -> &mut VoiceSession { &mut self.session }
+    pub fn audio(&self) -> &VoiceAudioRouter { &self.audio }
+    pub fn audio_mut(&mut self) -> &mut VoiceAudioRouter { &mut self.audio }
+
+    /// Process one serverbound Minecraft custom-payload body. Source metadata
+    /// events are applied to the audio router before actions are returned.
+    pub fn handle_control_payload(
+        &mut self,
+        payload: &[u8],
+        minecraft_version: &str,
+        mod_version: &str,
+        now_ms: i64,
+    ) -> Result<Vec<SessionAction>, VoiceRuntimeError> {
+        let actions = self.session.handle_control_payload(payload, minecraft_version, mod_version)?;
+        for action in &actions {
+            if let SessionAction::ControlEvent(packet) = action {
+                self.audio.apply_control_packet(packet, now_ms)?;
+            }
+        }
+        Ok(actions)
+    }
+
+    pub fn mark_udp_connected(&mut self) -> Result<(), VoiceRuntimeError> {
+        self.session.mark_udp_connected()?;
+        Ok(())
+    }
+
+    pub fn push_udp_datagram(
+        &mut self,
+        datagram: &Datagram,
+        now_ms: i64,
+    ) -> Result<RouteResult, VoiceRuntimeError> {
+        Ok(self.audio.push_datagram(datagram, now_ms)?)
+    }
+
+    pub fn next_playout(
+        &mut self,
+        source_id: &[u8; 16],
+    ) -> Result<Option<VoicePlayout>, VoiceRuntimeError> {
+        Ok(self.audio.next_playout(source_id)?)
+    }
+
+    pub fn disconnect(&mut self) {
+        self.session.disconnect();
+        self.audio.clear();
     }
 }
 
