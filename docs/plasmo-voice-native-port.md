@@ -62,7 +62,8 @@ The standalone workspace now contains additional crates beyond the Horizon refer
 
 - `horizon-voice-udp` — connected non-blocking UDP socket, initial address probe, Ping reply handling, explicit first-Ping readiness event, keep-alive health and encrypted PlayerAudio send/authenticated receive.
 - `horizon-voice-runtime` — a facade joining `VoiceSession` control events to a per-source audio router. It buffers a bounded number of audio packets while SourceInfo is pending, exposes one-shot/rate-limited SourceInfoRequest payloads, handles player/source-line cleanup and routes source-state changes.
-- The receive router creates an independent Opus decoder and jitter buffer for each source, supports raw little-endian PCM sources, uses Opus PLC for missing packets, drains SourceAudioEnd markers and bounds the end-marker PLC gap.
+- The receive router creates an independent Opus decoder and jitter buffer for each source, supports raw little-endian PCM sources, uses bounded Opus PLC for missing packets, drains SourceAudioEnd markers, tracks self-source sequence/distance updates, handles player/source-line removal and requests stale source metadata.
+- Per-player mute and global deafen flush queued audio immediately; `VoiceTransmitGate` gates PCM encoding on voice-disable, microphone mute and push-to-talk state.
 - `VoiceCapturePipeline` accepts f32 microphone PCM from a host callback worker, resamples and assembles 20 ms Opus frames, sends encrypted PlayerAudio datagrams through the UDP transport and builds the TCP PlayerAudioEnd payload.
 
 The portable pipeline does not open an iOS microphone or speaker itself. The host must provide real PCM input, call UDP polling methods, schedule `next_playout` every 20 ms per source, spatialize/mix the returned PCM and send the returned control payloads over Minecraft's existing custom-payload channel.
