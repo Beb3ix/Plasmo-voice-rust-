@@ -35,11 +35,11 @@ jobs:
           from pathlib import Path
           manifest = Path("plasmo_voice/horizon-mod.toml")
           content = manifest.read_text()
-          marker = "[native]"
-          if marker not in content:
-              raise SystemExit("generated manifest has no [native] table")
-          if "udp_socket" not in content:
-              content = content.replace(marker, marker + "\nudp_socket = true", 1)
+          import re
+          if not re.search(r"(?m)^\\[native\\]\\s*$", content):
+              content = content.rstrip() + "\\n\\n[native]\\n"
+          if not re.search(r"(?m)^udp_socket\\s*=", content):
+              content = content.rstrip() + "\\nudp_socket = true\\n"
           manifest.write_text(content)
           PY
         working-directory: ${{ github.workspace }}/integration/horizon/hmod
