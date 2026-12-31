@@ -37,4 +37,4 @@ The output is `target/horizon-mod/plasmo_voice.hmod`. Install it only into a dis
 - The pointer path is implemented against Horizon's public API. Whether Voxel's iOS build translates touchscreen taps into the same pointer events still requires testing on the actual device.
 - No audio capture, UDP handshake or Plasmo control-channel connection is started by this prototype yet.
 
-The next integration step is to add the documented global pointer/touch event hook to hit-test the HUD badge, then connect the network and audio bridges. Do not claim Voxel compatibility until the generated package loads and the UI is tested on the actual Voxel 26.3 engine.
+The next integration step is to connect the network and audio bridges, after confirming which APIs the exact Voxel SDK exposes. Do not claim Voxel compatibility until the generated package loads and the UI is tested on the actual Voxel 26.3 engine.
