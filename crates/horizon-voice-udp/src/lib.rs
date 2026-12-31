@@ -314,8 +314,8 @@ mod tests {
         );
         let _ = server.recv_from(&mut buffer).unwrap();
 
-        assert_eq!(transport.tick(&session, 8_002).unwrap(), UdpHealth::Degraded);
-        assert_eq!(transport.tick(&session, 31_002).unwrap(), UdpHealth::TimedOut);
+        assert_eq!(transport.tick(&session, 8_003).unwrap(), UdpHealth::Degraded);
+        assert_eq!(transport.tick(&session, 31_003).unwrap(), UdpHealth::TimedOut);
     }
 
     #[test]
