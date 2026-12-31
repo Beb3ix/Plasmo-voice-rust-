@@ -1300,7 +1300,21 @@ impl Game<'_> {
                             host,
                             port,
                         }) => {
+                            // A new Connection packet replaces the endpoint and secret.
+                            // Stop the old receiver before its cloned socket/key can outlive
+                            // this control-channel session.
+                            remote.voice_udp_worker.take();
+                            remote.voice_udp.take();
+                            remote.voice_aes_key = None;
                             remote.voice_secret = Some(secret);
+
+                            let Some(port) = u16::try_from(port).ok().filter(|port| *port != 0) else {
+                                remote.voice_secret = None;
+                                log::warn!(
+                                    "Horizon: Plasmo Voice announced an invalid UDP port: {port}"
+                                );
+                                continue;
+                            };
                             let host = if host == "0.0.0.0" {
                                 horizon_protocol::servers::parse_address(&remote.session.address)
                                     .map(|(host, _)| host)
@@ -1310,7 +1324,7 @@ impl Game<'_> {
                             };
                             match horizon_voice_protocol::UdpTransport::connect(
                                 &host,
-                                port as u16,
+                                port,
                                 secret,
                                 Duration::from_secs(2),
                             ) {
@@ -1330,6 +1344,33 @@ impl Game<'_> {
                             }
                         }
                         Ok(horizon_voice_protocol::ControlPacket::PlayerInfoRequest) => {
+                            // PlayerInfoRequest starts a new control handshake. Retire the
+                            // previous UDP worker, key, capture stream and source decoders so
+                            // a reconnect/reconfiguration cannot keep using stale credentials.
+                            remote.voice_udp_worker.take();
+                            remote.voice_udp.take();
+                            remote.voice_rsa = None;
+                            remote.voice_aes_key = None;
+                            remote.voice_secret = None;
+                            remote.voice_active_activation = None;
+                            remote.voice_tx_sequence = 0;
+                            #[cfg(feature = "audio")]
+                            {
+                                remote.voice_capture = None;
+                                remote.voice_capture_encoder = None;
+                            }
+                            for source_id in remote.voice_sources.keys().copied().collect::<Vec<_>>() {
+                                self.audio.remove_voice_source(source_id);
+                            }
+                            remote.voice_players.clear();
+                            remote.voice_sources.clear();
+                            remote.voice_source_lines.clear();
+                            remote.voice_activations.clear();
+                            remote.voice_jitter.clear();
+                            remote.voice_decoders.clear();
+                            remote.voice_source_ends.clear();
+                            self.voice_mic_enabled = false;
+
                             // Plasmo Voice 2.2.1 requires the client's X.509 RSA-2048 public key
                             // in PlayerInfo before it will send the configuration packet.
                             let key = match horizon_protocol::rsa::RsaPrivateKey::generate(2048) {
@@ -1373,6 +1414,16 @@ impl Game<'_> {
                             activations,
                             ..
                         }) => {
+                            // A fresh ConfigEnvelope replaces the negotiated key. The UDP
+                            // worker must be restarted with the new AES material.
+                            remote.voice_udp_worker.take();
+                            remote.voice_aes_key = None;
+                            #[cfg(feature = "audio")]
+                            {
+                                remote.voice_capture = None;
+                                remote.voice_capture_encoder = None;
+                            }
+                            self.voice_mic_enabled = false;
                             remote.voice_activations = activations
                                 .into_iter()
                                 .map(|activation| (activation.id(), activation))
