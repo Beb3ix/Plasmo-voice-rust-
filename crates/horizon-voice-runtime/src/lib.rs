@@ -58,6 +58,14 @@ pub enum RouteResult {
     Ignored,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SelfSourceStatus {
+    pub player_id: [u8; 16],
+    pub activation_id: [u8; 16],
+    pub sequence: i64,
+    pub distance: i16,
+}
+
 #[derive(Clone, PartialEq)]
 pub struct DecodedVoiceFrame {
     pub source_id: [u8; 16],
@@ -179,6 +187,7 @@ pub struct VoiceAudioRouter {
     pending: HashMap<[u8; 16], PendingSource>,
     refresh_requests: BTreeSet<[u8; 16]>,
     last_source_info_request_ms: HashMap<[u8; 16], i64>,
+    self_sources: HashMap<[u8; 16], SelfSourceStatus>,
 }
 impl VoiceAudioRouter {
     pub fn new() -> Self { Self::default() }
@@ -212,6 +221,9 @@ impl VoiceAudioRouter {
     }
 
     pub fn contains_source(&self, source_id: &[u8; 16]) -> bool { self.sources.contains_key(source_id) }
+    pub fn self_source_status(&self, source_id: &[u8; 16]) -> Option<SelfSourceStatus> {
+        self.self_sources.get(source_id).copied()
+    }
     pub fn source_ids(&self) -> impl Iterator<Item = &[u8; 16]> { self.sources.keys() }
 
     /// Apply source metadata, source-end markers and player/line removals from
@@ -224,8 +236,17 @@ impl VoiceAudioRouter {
         self.expire_pending(now_ms);
         match packet {
             ControlPacket::SourceInfo(info) => self.register_source(info.clone(), now_ms),
-            ControlPacket::SelfSourceInfo { source_info, .. } => {
-                self.register_source(source_info.clone(), now_ms)
+            ControlPacket::SelfSourceInfo {
+                source_info, player_id, activation_id, sequence,
+            } => {
+                self.register_source(source_info.clone(), now_ms)?;
+                self.self_sources.insert(source_info.id, SelfSourceStatus {
+                    player_id: *player_id,
+                    activation_id: *activation_id,
+                    sequence: *sequence,
+                    distance: 0,
+                });
+                Ok(())
             }
             ControlPacket::SourceAudioEnd { source_id, sequence } => {
                 self.end_source(*source_id, *sequence, now_ms);
@@ -310,7 +331,14 @@ impl VoiceAudioRouter {
                     Ok(RouteResult::BufferedUntilSourceInfo)
                 }
             }
-            VoicePacket::Ping { .. } | VoicePacket::SelfAudioInfo { .. } => Ok(RouteResult::Ignored),
+            VoicePacket::Ping { .. } => Ok(RouteResult::Ignored),
+            VoicePacket::SelfAudioInfo { source_id, sequence, distance, .. } => {
+                if let Some(status) = self.self_sources.get_mut(source_id) {
+                    status.sequence = *sequence;
+                    status.distance = *distance;
+                }
+                Ok(RouteResult::Ignored)
+            },
             VoicePacket::PlayerAudio { .. } => Err(RouterError::WrongPacketDirection),
         }
     }
@@ -395,6 +423,7 @@ impl VoiceAudioRouter {
         self.pending.remove(source_id);
         self.refresh_requests.remove(source_id);
         self.last_source_info_request_ms.remove(source_id);
+        self.self_sources.remove(source_id);
     }
 
     pub fn remove_player(&mut self, player_id: &[u8; 16]) {
@@ -434,6 +463,7 @@ impl VoiceAudioRouter {
         self.pending.clear();
         self.refresh_requests.clear();
         self.last_source_info_request_ms.clear();
+        self.self_sources.clear();
     }
 
     fn expire_pending(&mut self, now_ms: i64) {
@@ -777,6 +807,41 @@ mod tests {
         router.register_source(source_info(source_id, false, [0x44; 16]), 20).unwrap();
         assert_eq!(router.pending_source_count(), 0);
         assert!(router.contains_source(&source_id));
+    }
+
+    #[test]
+    fn self_source_metadata_tracks_server_sequence_and_distance_updates() {
+        let mut router = VoiceAudioRouter::new();
+        let source_id = [0x31; 16];
+        let player_id = [0x32; 16];
+        let activation_id = [0x33; 16];
+        let info = source_info(source_id, false, player_id);
+        router.apply_control_packet(
+            &ControlPacket::SelfSourceInfo {
+                source_info: info,
+                player_id,
+                activation_id,
+                sequence: 4,
+            },
+            10,
+        ).unwrap();
+        let status = router.self_source_status(&source_id).unwrap();
+        assert_eq!(status.sequence, 4);
+        assert_eq!(status.distance, 0);
+
+        let packet = Datagram {
+            header: Header { kind: PacketKind::SelfAudioInfo, secret: [0x11; 16], timestamp_ms: 20 },
+            packet: VoicePacket::SelfAudioInfo {
+                source_id,
+                sequence: 9,
+                data: None,
+                distance: 48,
+            },
+        };
+        assert_eq!(router.push_datagram(&packet, 20).unwrap(), RouteResult::Ignored);
+        let status = router.self_source_status(&source_id).unwrap();
+        assert_eq!(status.sequence, 9);
+        assert_eq!(status.distance, 48);
     }
 
     #[test]
