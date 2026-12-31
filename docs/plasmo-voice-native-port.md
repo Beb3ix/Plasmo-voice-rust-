@@ -1,6 +1,6 @@
 # Plasmo Voice native port for Horizon
 
-Status: early native protocol and network integration. This document does not claim that voice chat is implemented.
+Status: portable protocol/session/UDP/audio runtime is under active implementation. The Horizon files under `integration/horizon/` remain reference snapshots, not a compiled or device-validated client.
 
 ## Goal
 
@@ -43,7 +43,7 @@ The portable `horizon-voice-protocol` crate now exposes `VoiceHandshake`. It han
 3. On `ConfigEnvelope`, require `AES/CBC/PKCS5Padding`, decrypt the negotiated key with RSAES-PKCS1-v1_5, and accept only 128-, 192- or 256-bit AES keys.
 4. Return a `NegotiatedVoiceConfig` containing the bounded server parameters, activation/source-line metadata, permissions and the negotiated key.
 
-The handshake drops its private key after successful config processing and on explicit reset. Debug output redacts negotiated key material. The transport adapter must still open the announced UDP endpoint, run the ping exchange, and bind the returned session config to the socket lifecycle. This portable API does not claim that the full end-to-end handshake has been tested against a live Paper server.
+The handshake drops its private key after successful config processing and on explicit reset. Debug output redacts negotiated key material. The standalone `horizon-voice-udp` crate now opens the announced endpoint, handles the initial Ping probe/reply and tracks the upstream 7 s soft / 30 s hard keep-alive thresholds. The host still polls the non-blocking socket and owns reconnect policy. This portable API does not claim that the full end-to-end handshake has been tested against a live Paper server.
 
 ## Portable control-session layer
 
@@ -54,7 +54,18 @@ The new `horizon-voice-session` crate separates protocol negotiation from Horizo
 - `Configured` signals that the AES key and server voice parameters have been negotiated.
 - `ControlEvent` forwards player/source/activation/source-line metadata to the host's game model.
 
-The host reports successful or lost UDP transport with `mark_udp_connected` and `mark_udp_disconnected`. The session reaches `Ready` only after both a valid ConfigPacket and a successful UDP connection. Audio helpers validate the datagram secret and encrypt/decrypt only the audio-frame payload. The host still owns socket I/O, ping timing, microphone devices, Opus scheduling and spatial playback.
+The host reports successful or lost UDP transport with `mark_udp_connected` and `mark_udp_disconnected`. The session reaches `Ready` only after both a valid ConfigPacket and a successful UDP connection. Audio helpers validate the datagram secret and encrypt/decrypt only the audio-frame payload. The host still owns socket polling, reconnect policy, microphone devices, 20 ms scheduling and spatial playback.
+
+## Current portable workspace runtime
+
+The standalone workspace now contains additional crates beyond the Horizon reference snapshot:
+
+- `horizon-voice-udp` — connected non-blocking UDP socket, initial address probe, Ping reply handling, keep-alive health and encrypted PlayerAudio send/authenticated receive.
+- `horizon-voice-runtime` — a facade joining `VoiceSession` control events to a per-source audio router. It buffers a bounded number of audio packets while SourceInfo is pending, exposes one-shot/rate-limited SourceInfoRequest payloads, handles player/source-line cleanup and routes source-state changes.
+- The receive router creates an independent Opus decoder and jitter buffer for each source, supports raw little-endian PCM sources, uses Opus PLC for missing packets, drains SourceAudioEnd markers and bounds the end-marker PLC gap.
+- `VoiceCapturePipeline` accepts f32 microphone PCM from a host callback worker, resamples and assembles 20 ms Opus frames, sends encrypted PlayerAudio datagrams through the UDP transport and builds the TCP PlayerAudioEnd payload.
+
+The portable pipeline does not open an iOS microphone or speaker itself. The host must provide real PCM input, call UDP polling methods, schedule `next_playout` every 20 ms per source, spatialize/mix the returned PCM and send the returned control payloads over Minecraft's existing custom-payload channel.
 
 ## Proposed architecture
 
@@ -131,9 +142,9 @@ This is the first UI slice, not the finished settings page. Push-to-talk, mute/d
 
 ## Current blockers
 
-- The receive path is wired through UDP ping negotiation, AES frame decryption, Opus decoding, jitter buffering and the shared output mixer, but it has not yet been tested against a real server. A 10-second no-valid-datagram deadline now restarts the UDP ping handshake; full reconnect/resynchronization and timestamp-aware jitter correction remain outstanding.
+- The Horizon reference snapshot's receive path is wired through its own UDP ping worker, AES frame decryption, Opus decoding, jitter buffering and shared output mixer, but it has not yet been tested against a real server. The standalone UDP crate separately implements the upstream 7 s / 30 s keep-alive state; automatic reconnect/resynchronization and timestamp-aware jitter correction remain host responsibilities.
 - The ConfigPacket parser reads capture codec parameters, optional encryption metadata, source lines and player allow-lists, activation modes and distance sets, permissions, and optional PlayerIconConfig. It accepts legacy packets that end after permissions (pre-2.1.7 servers). Java Modified UTF-8 is decoded, including NUL and surrogate pairs.
-- The opt-in microphone transmit path is wired for CPAL-supported desktop input devices, but it has not been tested end-to-end against a real server. Push-to-talk, activation-key handling, mute/deafen controls and the UI are not wired.
+- The Horizon snapshot's opt-in microphone transmit path is wired for CPAL-supported desktop input devices, but it has not been tested end-to-end against a real server. The portable workspace now provides a PCM-to-Opus encrypted sender, but does not open a microphone device. Push-to-talk, activation-key handling, mute/deafen controls and the full settings UI are not wired.
 - The iOS target CI check compiles `horizon-client` with the `audio` feature enabled. AVAudioSession setup is now wired before CPAL input creation, but microphone permission UX, actual input delivery, interruptions and route changes still require a physical iPhone test. The first CoreAudio input stream is expected to trigger Apple's permission prompt using the Info.plist purpose string.
 - End-to-end interoperability against a real Paper + Plasmo Voice 2.2.1 server has not yet been demonstrated. Passing unit tests and compilation are not a substitute for that test.
 - WASM HMODs do not expose the native socket/audio APIs. Native HMODs do expose UDP, custom payloads and audio output in current Horizon upstream, but microphone capture is still denied there. The current full-duplex implementation is therefore integrated into the native Horizon client rather than shipped as a standalone HMOD.
@@ -143,5 +154,5 @@ This is the first UI slice, not the finished settings page. Push-to-talk, mute/d
 - The protocol crate implements AES-128/192/256-CBC with Java-compatible PKCS5 padding for the **audio frame bytes only**. Each encrypted frame carries a fresh random 16-byte IV prefix; the UDP packet header and source/activation metadata remain in plaintext.
 - Added encrypted UDP transport methods and tests for the IV prefix, random IV uniqueness, all supported key sizes, invalid ciphertext/padding, and exact wire placement.
 - Added full ConfigPacket decoding and tests for source lines, activation settings, permission maps, PlayerIconConfig and legacy configs without the icon extension.
-- Earlier CI runs passed the protocol, Opus and Horizon client checks. The current rerun includes the microphone capture/transmit path and the negotiated mono/stereo adapter; its result is pending.
+- The standalone workspace CI checks run `cargo test --workspace` and Clippy. The integration snapshot is not part of that workspace and is not compiled by those checks.
 - No physical iPhone build or Paper + Plasmo Voice 2.2.1 interoperability run has been completed.
