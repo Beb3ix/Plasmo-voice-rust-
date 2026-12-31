@@ -4,7 +4,7 @@ This is the first Horizon-native mod adapter prototype. It is deliberately separ
 
 ## Why this is a native-mod prototype
 
-The HUD and input hooks are implemented as a native Horizon mod. The full voice client also needs a client-side UDP socket and real audio capture/playback. Those capabilities must be verified against the exact 26.3 SDK used by Voxel: the public 26.3 fork documentation inspected for this prototype does not establish the UDP socket permission or a mod-facing audio device API. Newer Horizon documentation describes a UDP capability, but that cannot be assumed to exist in Voxel's embedded build.
+The HUD and input hooks are implemented as a native Horizon mod. The published signed SDK at `b7fad5b4222906033b3a3621924169e9256b1eee` confirms a mod-scoped UDP socket API and a PCM output-stream API. Its microphone-capture API is present but explicitly reports that the capture backend is not implemented yet. These capabilities must still be compared with the exact 26.3 SDK embedded in Voxel before claiming Voxel compatibility.
 
 ## Generate the exact build pin
 
@@ -17,7 +17,7 @@ cargo horizon-mod new plasmo_voice --template native --horizon ae632edf48f6cae3b
 
 The tool creates a valid `horizon-mod.toml`, `Cargo.toml`, and fetches the matching SDK. The commit above is the public 26.3 fork revision inspected for this UI prototype; it is not asserted to be the exact build inside Voxel 0.17.1. For Voxel, the generated pin must be replaced with the exact Voxel engine build and its matching Mixins revision once that build identity is known.
 
-Copy this directory's `src/lib.rs` into the generated project's `src/lib.rs`. Keep the generated `game`, `horizon` and `mixins` values. Do not add an undocumented UDP manifest key: the exact Voxel 26.3 SDK must first confirm that capability.
+Copy this directory's `src/lib.rs` into the generated project's `src/lib.rs`. Keep the generated `game`, `horizon` and `mixins` values. The build workflow enables the documented `[native] udp_socket = true` permission for the signed SDK used by this prototype. This does not prove that Voxel's embedded SDK has the same capability.
 
 ## Build and validate
 
@@ -37,4 +37,4 @@ The output is `target/horizon-mod/plasmo_voice.hmod`. Install it only into a dis
 - The pointer path is implemented against Horizon's public API. Whether Voxel's iOS build translates touchscreen taps into the same pointer events still requires testing on the actual device.
 - No audio capture, UDP handshake or Plasmo control-channel connection is started by this prototype yet.
 
-The next integration step is to connect the network and audio bridges, after confirming which APIs the exact Voxel SDK exposes. Do not claim Voxel compatibility until the generated package loads and the UI is tested on the actual Voxel 26.3 engine.
+The next integration step is to connect the portable Plasmo UDP runtime to Horizon's `UdpSocketRef`, then route decoded PCM into `AudioStreamRef`. Microphone capture needs a backend or another approved capture path. Do not claim Voxel compatibility until the generated package loads and the UI is tested on the actual Voxel 26.3 engine.
