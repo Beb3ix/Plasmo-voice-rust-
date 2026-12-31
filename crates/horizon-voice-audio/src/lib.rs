@@ -411,7 +411,11 @@ impl JitterBuffer {
     /// Mark the final sequence number received in a source stream. The end
     /// marker is consumed after that sequence (including PLC for missing frames).
     pub fn mark_end(&mut self, sequence: i64) {
-        self.end_sequence = Some(sequence);
+        let anchor = self.next_sequence.or_else(|| self.frames.keys().next().copied());
+        let bounded = anchor.map_or(sequence, |next| {
+            sequence.min(next.saturating_add(self.capacity as i64))
+        });
+        self.end_sequence = Some(bounded);
     }
 
     /// Pop one 20 ms playout slot.
