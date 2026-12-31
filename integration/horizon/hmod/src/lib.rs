@@ -42,14 +42,14 @@ struct PlasmoVoiceMod {
 }
 
 impl PlasmoVoiceMod {
-    fn handle_outcome(&self, outcome: Outcome, panel: &VoicePanel, host: &mut dyn ClientHost) {
+    fn handle_outcome(&self, outcome: Outcome, panel: &VoicePanel) {
         match outcome {
             Outcome::Pressed(id) if id == panel.mic => {
                 let mut enabled = self.mic_test_enabled.lock().unwrap();
                 *enabled = !*enabled;
             }
             Outcome::Pressed(id) if id == panel.close => {
-                host.mod_screen_close(PANEL_ID);
+                self.close_requested.store(true, Ordering::Relaxed);
             }
             _ => {}
         }
@@ -83,6 +83,12 @@ impl Hooks for PlasmoVoiceMod {
         }
     }
 
+    fn client_tick_pre(&self, host: &mut dyn ClientHost, _: &mut ClientTickPreEvent) {
+        if self.close_requested.swap(false, Ordering::Relaxed) {
+            host.mod_screen_close(PANEL_ID);
+        }
+    }
+
     /// Draw a native screen whose controls can be pressed with touch or mouse.
     fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
         if host.mod_screen() != Some(PANEL_ID) {
@@ -106,11 +112,6 @@ impl Hooks for PlasmoVoiceMod {
 
         let mut panel = self.panel.lock().unwrap();
         let panel = panel.get_or_insert_with(|| VoicePanel::new(width));
-        let mic_enabled = *self.mic_test_enabled.lock().unwrap();
-        let label = if mic_enabled { "Microphone: ON (test)" } else { "Microphone: OFF (test)" };
-        if let Some(button) = panel.widgets.button_mut(panel.mic) {
-            button.set_label(Text::literal(label));
-        }
         let _ = panel.widgets.draw(&mut *event.draw, host, event.screen.mouse);
     }
 
@@ -129,7 +130,7 @@ impl Hooks for PlasmoVoiceMod {
             return Flow::Continue;
         };
         let outcome = panel.widgets.mouse_pressed(host, at, button, modifiers);
-        self.handle_outcome(outcome, panel, unsafe_host_mut_unavailable());
+        self.handle_outcome(outcome, panel);
         if outcome.handled() { Flow::Cancel } else { Flow::Continue }
     }
 
@@ -146,6 +147,7 @@ impl Hooks for PlasmoVoiceMod {
             return Flow::Continue;
         };
         let outcome = panel.widgets.mouse_released(event.button);
+        self.handle_outcome(outcome, panel);
         if outcome.handled() { Flow::Cancel } else { Flow::Continue }
     }
 }
