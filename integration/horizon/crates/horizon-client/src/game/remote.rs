@@ -1359,10 +1359,10 @@ impl Game<'_> {
                             // previous UDP worker, key, capture stream and source decoders so
                             // a reconnect/reconfiguration cannot keep using stale credentials.
                             remote.voice_udp_worker.take();
-                            remote.voice_udp.take();
+                            // Keep a Connection endpoint/secret already announced for
+                            // this login; servers may send it before PlayerInfoRequest.
                             remote.voice_rsa = None;
                             remote.voice_aes_key = None;
-                            remote.voice_secret = None;
                             remote.voice_active_activation = None;
                             remote.voice_active_distance = 0;
                             remote.voice_active_stereo = false;
