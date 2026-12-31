@@ -1424,12 +1424,16 @@ impl Game<'_> {
                             mtu_size,
                             codec_info,
                             encryption,
+                            source_lines,
                             activations,
                             ..
                         }) => {
                             // A fresh ConfigEnvelope replaces the negotiated key. The UDP
                             // worker must be restarted with the new AES material.
                             remote.voice_udp_worker.take();
+                            remote.voice_active_activation = None;
+                            remote.voice_active_distance = 0;
+                            remote.voice_active_stereo = false;
                             remote.voice_aes_key = None;
                             #[cfg(feature = "audio")]
                             {
@@ -1459,6 +1463,10 @@ impl Game<'_> {
                                 continue;
                             }
 
+                            remote.voice_source_lines = source_lines
+                                .into_iter()
+                                .map(|line| (line.id(), line))
+                                .collect();
                             remote.voice_activations = activations
                                 .into_iter()
                                 .map(|activation| (activation.id(), activation))
