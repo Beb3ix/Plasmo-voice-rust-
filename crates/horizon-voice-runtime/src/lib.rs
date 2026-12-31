@@ -58,7 +58,7 @@ pub enum RouteResult {
     Ignored,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct DecodedVoiceFrame {
     pub source_id: [u8; 16],
     /// Interleaved normalized f32 PCM at 48 kHz.
@@ -68,6 +68,20 @@ pub struct DecodedVoiceFrame {
     pub source_state: u8,
     /// True when Opus packet-loss concealment generated this frame.
     pub packet_loss_concealment: bool,
+}
+
+impl std::fmt::Debug for DecodedVoiceFrame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DecodedVoiceFrame")
+            .field("source_id", &self.source_id)
+            .field("sample_count", &self.pcm.len())
+            .field("pcm", &"[REDACTED]")
+            .field("channels", &self.channels)
+            .field("distance", &self.distance)
+            .field("source_state", &self.source_state)
+            .field("packet_loss_concealment", &self.packet_loss_concealment)
+            .finish()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -689,6 +703,22 @@ mod tests {
     fn opus_frame() -> Vec<u8> {
         let pcm = vec![0i16; FRAME_SAMPLES];
         VoiceEncoder::new(1).unwrap().encode_20ms(&pcm).unwrap()
+    }
+
+    #[test]
+    fn decoded_frame_debug_redacts_pcm_samples() {
+        let frame = DecodedVoiceFrame {
+            source_id: [0x33; 16],
+            pcm: vec![0.125, -0.25],
+            channels: 1,
+            distance: 32,
+            source_state: 1,
+            packet_loss_concealment: false,
+        };
+        let debug = format!("{frame:?}");
+        assert!(debug.contains("[REDACTED]"));
+        assert!(!debug.contains("0.125"));
+        assert!(!debug.contains("-0.25"));
     }
 
     #[test]
