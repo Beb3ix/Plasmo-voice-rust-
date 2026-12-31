@@ -7,12 +7,13 @@
 use std::collections::{HashMap, VecDeque};
 
 use horizon_voice_audio::{
-    AudioError, InsertResult, JitterBuffer, PlayoutFrame, VoiceDecoder, FRAME_SAMPLES,
+    AudioError, InsertResult, JitterBuffer, PlayoutFrame, VoiceCaptureEncoder, VoiceDecoder, FRAME_SAMPLES,
 };
 use horizon_voice_protocol::{
     ControlPacket, Datagram, VoicePacket, VoiceSourceExtra, VoiceSourceInfo,
 };
 use horizon_voice_session::{SessionAction, SessionError, VoiceSession};
+use horizon_voice_udp::{UdpTransportError, UdpVoiceTransport};
 
 const MAX_PENDING_PACKETS_PER_SOURCE: usize = 8;
 const PENDING_SOURCE_TTL_MS: i64 = 5_000;
@@ -385,6 +386,126 @@ impl VoiceAudioRouter {
     }
 }
 
+/// Errors from microphone PCM framing and UDP transmission.
+#[derive(Debug)]
+pub enum CapturePipelineError {
+    Audio(AudioError),
+    Udp(UdpTransportError),
+    SequenceExhausted,
+}
+impl std::fmt::Display for CapturePipelineError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Audio(error) => write!(f, "voice capture: {error}"),
+            Self::Udp(error) => write!(f, "voice UDP send: {error}"),
+            Self::SequenceExhausted => f.write_str("voice audio sequence number exhausted"),
+        }
+    }
+}
+impl std::error::Error for CapturePipelineError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self { Self::Audio(error) => Some(error), Self::Udp(error) => Some(error), Self::SequenceExhausted => None }
+    }
+}
+impl From<AudioError> for CapturePipelineError {
+    fn from(value: AudioError) -> Self { Self::Audio(value) }
+}
+impl From<UdpTransportError> for CapturePipelineError {
+    fn from(value: UdpTransportError) -> Self { Self::Udp(value) }
+}
+
+/// Portable microphone-PCM to encrypted UDP sender. The platform host feeds
+/// captured f32 PCM chunks into this type from a bounded worker (not directly
+/// from a real-time audio callback).
+pub struct VoiceCapturePipeline {
+    encoder: VoiceCaptureEncoder,
+    next_sequence: i64,
+}
+impl VoiceCapturePipeline {
+    pub fn new(
+        input_sample_rate: u32,
+        input_channels: u8,
+        output_channels: u8,
+    ) -> Result<Self, CapturePipelineError> {
+        Ok(Self {
+            encoder: VoiceCaptureEncoder::new_with_channels(
+                input_sample_rate,
+                input_channels,
+                output_channels,
+            )?,
+            next_sequence: 0,
+        })
+    }
+
+    pub fn channels(&self) -> u8 { self.encoder.channels() }
+    pub fn next_sequence(&self) -> i64 { self.next_sequence }
+
+    /// Convert arbitrary microphone callback chunks into numbered 20 ms Opus frames.
+    pub fn encode_input(
+        &mut self,
+        input_pcm: &[f32],
+    ) -> Result<Vec<(i64, Vec<u8>)>, CapturePipelineError> {
+        let encoded = self.encoder.encode_ready_frames(input_pcm)?;
+        let mut frames = Vec::with_capacity(encoded.len());
+        for packet in encoded {
+            let sequence = self.next_sequence;
+            self.next_sequence = self.next_sequence
+                .checked_add(1)
+                .ok_or(CapturePipelineError::SequenceExhausted)?;
+            frames.push((sequence, packet));
+        }
+        Ok(frames)
+    }
+
+    /// Encrypt and send numbered Opus frames. Timestamp advances by 20 ms per frame.
+    pub fn send_frames(
+        &self,
+        frames: &[(i64, Vec<u8>)],
+        transport: &UdpVoiceTransport,
+        session: &VoiceSession,
+        activation_id: [u8; 16],
+        distance: i16,
+        timestamp_ms: i64,
+    ) -> Result<usize, CapturePipelineError> {
+        let stereo = self.encoder.channels() == 2;
+        let mut sent_frames = 0;
+        for (sequence, packet) in frames {
+            transport.send_player_audio(
+                session,
+                packet,
+                *sequence,
+                activation_id,
+                distance,
+                stereo,
+                timestamp_ms.saturating_add(sent_frames * 20),
+            )?;
+            sent_frames += 1;
+        }
+        Ok(sent_frames)
+    }
+
+    /// Convenience method for feeding PCM and sending every complete frame.
+    pub fn process_and_send(
+        &mut self,
+        input_pcm: &[f32],
+        transport: &UdpVoiceTransport,
+        session: &VoiceSession,
+        activation_id: [u8; 16],
+        distance: i16,
+        timestamp_ms: i64,
+    ) -> Result<usize, CapturePipelineError> {
+        let frames = self.encode_input(input_pcm)?;
+        self.send_frames(&frames, transport, session, activation_id, distance, timestamp_ms)
+    }
+
+    /// Build the TCP PlayerAudioEnd packet to send after stopping capture.
+    pub fn end_payload(&self, activation_id: &[u8; 16], distance: i16) -> Option<Vec<u8>> {
+        self.next_sequence.checked_sub(1).map(|last_sequence| {
+            ControlPacket::encode_player_audio_end(last_sequence, activation_id, distance)
+        })
+    }
+}
+
 /// Error returned by the combined control/session/audio runtime.
 #[derive(Debug)]
 pub enum VoiceRuntimeError {
@@ -605,6 +726,21 @@ mod tests {
         router.register_source(source_info(source_id, true, player), 2).unwrap();
         router.apply_control_packet(&ControlPacket::SourceLineUnregister([0x22; 16]), 3).unwrap();
         assert_eq!(router.source_count(), 0);
+    }
+
+    #[test]
+    fn capture_pipeline_assembles_numbered_twenty_ms_opus_frames() {
+        let mut capture = VoiceCapturePipeline::new(48_000, 1, 1).unwrap();
+        let pcm = vec![0.1f32; FRAME_SAMPLES * 2];
+        let frames = capture.encode_input(&pcm).unwrap();
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0].0, 0);
+        assert_eq!(frames[1].0, 1);
+        assert!(frames.iter().all(|(_, packet)| !packet.is_empty()));
+        assert_eq!(capture.next_sequence(), 2);
+        let end = capture.end_payload(&[0x22; 16], 32).unwrap();
+        assert_eq!(end[0], 12);
+        assert_eq!(&end[1..9], &1i64.to_be_bytes());
     }
 
     #[test]
