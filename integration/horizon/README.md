@@ -17,6 +17,6 @@ The current panel includes connection status and a microphone transmission toggl
 
 ## Native HMOD prototype
 
-A first native-mod project now lives in [`hmod/`](hmod/README.md). It uses the public Horizon 26.3 mod API to draw a Voice badge, hit-test the HUD pointer area, and open a touch-operable diagnostic panel. A manual GitHub Actions workflow (`.github/workflows/hmod-prototype.yml`) generates a build-pinned native project, enables the documented UDP socket capability and packages a test `.hmod`.
+A first native-mod project now lives in [`hmod/`](hmod/README.md). It uses the public Horizon 26.3 mod API to draw a Voice badge, hit-test the HUD pointer area, and open a touch-operable diagnostic panel. A manual GitHub Actions workflow (`.github/workflows/hmod-prototype.yml`) generates a build-pinned native project and packages a UI-only test `.hmod`.
 
 This prototype is not yet a working voice client. It has no microphone capture, audio playback or Plasmo Voice session. The HMOD workflow targets a public Horizon 26.3 fork revision for API validation; Voxel's exact embedded engine and matching Mixins commits have not been identified, and iOS touch-to-pointer behaviour still needs device validation.
