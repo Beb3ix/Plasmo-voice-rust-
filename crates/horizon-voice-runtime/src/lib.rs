@@ -750,9 +750,9 @@ mod tests {
         let source_id = [0x5a; 16];
         router.push_datagram(&source_packet(source_id, 1, opus_frame()), 10).unwrap();
         assert_eq!(router.take_source_info_requests(10), vec![source_id]);
-        assert!(router.take_source_info_requests().is_empty());
+        assert!(router.take_source_info_requests(11).is_empty());
         router.register_source(source_info(source_id, false, [0x44; 16]), 20).unwrap();
-        assert!(router.take_source_info_requests().is_empty());
+        assert!(router.take_source_info_requests(21).is_empty());
     }
 
     #[test]
