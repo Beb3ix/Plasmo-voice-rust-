@@ -1,20 +1,65 @@
 //! Minimal Horizon native-mod prototype for the Plasmo Voice HUD.
 //!
-//! This only validates the native mod entrypoint and rendering surface. It
-//! intentionally does not open audio devices or network sockets yet.
+//! This validates the native mod entrypoint, HUD drawing and a touch-operable
+//! diagnostic panel. It does not start audio capture or the Plasmo network yet.
 
-use mod_api::{self, ClientHost, GuiRenderPostEvent, Hooks, InputKeyEvent, KeyAction};
+use mod_api::client::widgets::{Button, Outcome, WidgetId, Widgets};
+use mod_api::{
+    self, ClientHost, GuiRenderPostEvent, Hooks, InputKeyEvent, KeyAction, Flow,
+    ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
+    ScreenRenderPostEvent, Text,
+};
+use std::sync::Mutex;
 
 const PANEL_ID: &str = "plasmo_voice";
 
+struct VoicePanel {
+    widgets: Widgets,
+    mic: WidgetId,
+    close: WidgetId,
+}
+
+impl VoicePanel {
+    fn new(width: f32) -> Self {
+        let left = (width / 2.0 - 104.0).max(8.0);
+        let mut widgets = Widgets::new();
+        let mic = widgets.add_button(Button::new(
+            [left, 112.0, 112.0, 28.0],
+            Text::literal("Microphone: test"),
+        ));
+        let close = widgets.add_button(Button::new(
+            [left + 120.0, 112.0, 88.0, 28.0],
+            Text::literal("Close"),
+        ));
+        Self { widgets, mic, close }
+    }
+}
+
 #[derive(Default)]
-struct PlasmoVoiceMod;
+struct PlasmoVoiceMod {
+    panel: Mutex<Option<VoicePanel>>,
+    mic_test_enabled: Mutex<bool>,
+}
+
+impl PlasmoVoiceMod {
+    fn handle_outcome(&self, outcome: Outcome, panel: &VoicePanel, host: &mut dyn ClientHost) {
+        match outcome {
+            Outcome::Pressed(id) if id == panel.mic => {
+                let mut enabled = self.mic_test_enabled.lock().unwrap();
+                *enabled = !*enabled;
+            }
+            Outcome::Pressed(id) if id == panel.close => {
+                host.mod_screen_close(PANEL_ID);
+            }
+            _ => {}
+        }
+    }
+}
 
 #[mod_api::horizon_mod]
 impl Hooks for PlasmoVoiceMod {
-    /// Draw a visible prototype badge after the normal game GUI.
+    /// Draw the prototype Voice badge after the normal game GUI.
     fn gui_render_post(&self, host: &dyn ClientHost, event: &mut GuiRenderPostEvent<'_>) {
-        // Keep the HUD affordance visible only while a world is active.
         if !host.playing() || event.gui_hidden {
             return;
         }
@@ -26,14 +71,81 @@ impl Hooks for PlasmoVoiceMod {
         event.batch.fill([x, y, 104.0, 24.0], 0xD91A2030);
         event.batch.fill([x, y, 3.0, 24.0], 0xFF65D7A0);
         event.batch.text("VOICE", [x + 12.0, y + 5.0], 0xFFFFFFFF, true);
-        event.batch.text("F8: panel", [x + 52.0, y + 6.0], 0xFFB8C4D8, false);
+        event.batch.text("F8", [x + 70.0, y + 6.0], 0xFFB8C4D8, false);
     }
 
-    /// Diagnostic fallback opener. The final mobile build will open the same
-    /// panel from a touch hit-test on the HUD affordance.
+    /// Open the test panel. A future mobile HUD hit-test will call the same
+    /// panel-open path when the on-screen Voice badge is tapped.
     fn input_key(&self, host: &mut dyn ClientHost, event: &mut InputKeyEvent<'_>) {
         if event.action == KeyAction::Press && event.key == "key.keyboard.f8" && host.playing() {
+            *self.panel.lock().unwrap() = None;
             host.mod_screen_open(PANEL_ID);
         }
+    }
+
+    /// Draw a native screen whose controls can be pressed with touch or mouse.
+    fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
+        if host.mod_screen() != Some(PANEL_ID) {
+            return;
+        }
+
+        let [width, height] = event.draw.size();
+        let panel_left = (width / 2.0 - 116.0).max(8.0);
+        let panel_top = (height / 2.0 - 78.0).max(8.0);
+
+        event.draw.fill([0.0, 0.0, width, height], 0x70000000);
+        event.draw.fill([panel_left, panel_top, 232.0, 164.0], 0xF0182030);
+        event.draw.fill([panel_left, panel_top, 232.0, 3.0], 0xFF65D7A0);
+        event.draw.text("PLASMO VOICE", [panel_left + 14.0, panel_top + 14.0], 0xFFFFFFFF, true);
+        event.draw.text(
+            "Native HMOD integration test",
+            [panel_left + 14.0, panel_top + 36.0],
+            0xFFB8C4D8,
+            false,
+        );
+
+        let mut panel = self.panel.lock().unwrap();
+        let panel = panel.get_or_insert_with(|| VoicePanel::new(width));
+        let mic_enabled = *self.mic_test_enabled.lock().unwrap();
+        let label = if mic_enabled { "Microphone: ON (test)" } else { "Microphone: OFF (test)" };
+        if let Some(button) = panel.widgets.button_mut(panel.mic) {
+            button.set_label(Text::literal(label));
+        }
+        let _ = panel.widgets.draw(&mut *event.draw, host, event.screen.mouse);
+    }
+
+    fn screen_mouse_button_pressed_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenMouseButtonPressedPreEvent<'_>,
+    ) -> Flow {
+        if host.mod_screen() != Some(PANEL_ID) {
+            return Flow::Continue;
+        }
+
+        let (at, button, modifiers) = (event.screen.mouse, event.button, event.modifiers);
+        let mut panel = self.panel.lock().unwrap();
+        let Some(panel) = panel.as_mut() else {
+            return Flow::Continue;
+        };
+        let outcome = panel.widgets.mouse_pressed(host, at, button, modifiers);
+        self.handle_outcome(outcome, panel, unsafe_host_mut_unavailable());
+        if outcome.handled() { Flow::Cancel } else { Flow::Continue }
+    }
+
+    fn screen_mouse_button_released_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenMouseButtonReleasedPreEvent<'_>,
+    ) -> Flow {
+        if host.mod_screen() != Some(PANEL_ID) {
+            return Flow::Continue;
+        }
+        let mut panel = self.panel.lock().unwrap();
+        let Some(panel) = panel.as_mut() else {
+            return Flow::Continue;
+        };
+        let outcome = panel.widgets.mouse_released(event.button);
+        if outcome.handled() { Flow::Cancel } else { Flow::Continue }
     }
 }
