@@ -164,6 +164,7 @@ pub struct VoiceAudioRouter {
     sources: HashMap<[u8; 16], SourceStream>,
     pending: HashMap<[u8; 16], PendingSource>,
     refresh_requests: BTreeSet<[u8; 16]>,
+    last_source_info_request_ms: HashMap<[u8; 16], i64>,
 }
 impl VoiceAudioRouter {
     pub fn new() -> Self { Self::default() }
@@ -173,10 +174,20 @@ impl VoiceAudioRouter {
 
     /// Return source IDs that need a TCP SourceInfoRequest. Each pending source
     /// is returned once; it becomes eligible again only after its buffer expires.
-    pub fn take_source_info_requests(&mut self) -> Vec<[u8; 16]> {
-        let mut requests = std::mem::take(&mut self.refresh_requests)
-            .into_iter()
-            .collect::<Vec<_>>();
+    pub fn take_source_info_requests(&mut self, now_ms: i64) -> Vec<[u8; 16]> {
+        let mut requests = Vec::new();
+        let refresh = std::mem::take(&mut self.refresh_requests);
+        for source_id in refresh {
+            let should_request = self.last_source_info_request_ms
+                .get(&source_id)
+                .is_none_or(|last| now_ms.saturating_sub(*last) >= 1_000);
+            if should_request {
+                self.last_source_info_request_ms.insert(source_id, now_ms);
+                requests.push(source_id);
+            } else {
+                self.refresh_requests.insert(source_id);
+            }
+        }
         for (source_id, pending) in &mut self.pending {
             if !pending.info_requested {
                 pending.info_requested = true;
@@ -231,6 +242,7 @@ impl VoiceAudioRouter {
             self.sources.insert(id, SourceStream::new(info)?);
         }
         self.refresh_requests.remove(&id);
+        self.last_source_info_request_ms.remove(&id);
         if let Some(pending) = self.pending.remove(&id) {
             if now_ms.saturating_sub(pending.created_at_ms) <= PENDING_SOURCE_TTL_MS {
                 for packet in pending.packets {
@@ -368,6 +380,7 @@ impl VoiceAudioRouter {
         self.sources.remove(source_id);
         self.pending.remove(source_id);
         self.refresh_requests.remove(source_id);
+        self.last_source_info_request_ms.remove(source_id);
     }
 
     pub fn remove_player(&mut self, player_id: &[u8; 16]) {
@@ -393,6 +406,7 @@ impl VoiceAudioRouter {
         self.sources.clear();
         self.pending.clear();
         self.refresh_requests.clear();
+        self.last_source_info_request_ms.clear();
     }
 
     fn expire_pending(&mut self, now_ms: i64) {
@@ -600,9 +614,9 @@ impl VoiceRuntime {
     }
 
     /// Build one serverbound SourceInfoRequest payload for every newly unknown source.
-    pub fn take_source_info_request_payloads(&mut self) -> Vec<Vec<u8>> {
+    pub fn take_source_info_request_payloads(&mut self, now_ms: i64) -> Vec<Vec<u8>> {
         self.audio
-            .take_source_info_requests()
+            .take_source_info_requests(now_ms)
             .iter()
             .map(ControlPacket::encode_source_info_request)
             .collect()
@@ -718,8 +732,8 @@ mod tests {
             router.push_datagram(&stale, 10).unwrap(),
             RouteResult::DroppedStaleSourceState
         );
-        assert_eq!(router.take_source_info_requests(), vec![source_id]);
-        assert!(router.take_source_info_requests().is_empty());
+        assert_eq!(router.take_source_info_requests(10), vec![source_id]);
+        assert!(router.take_source_info_requests(11).is_empty());
 
         let mut updated = source_info(source_id, false, [0x44; 16]);
         updated.state = 20;
@@ -735,7 +749,7 @@ mod tests {
         let mut router = VoiceAudioRouter::new();
         let source_id = [0x5a; 16];
         router.push_datagram(&source_packet(source_id, 1, opus_frame()), 10).unwrap();
-        assert_eq!(router.take_source_info_requests(), vec![source_id]);
+        assert_eq!(router.take_source_info_requests(10), vec![source_id]);
         assert!(router.take_source_info_requests().is_empty());
         router.register_source(source_info(source_id, false, [0x44; 16]), 20).unwrap();
         assert!(router.take_source_info_requests().is_empty());
