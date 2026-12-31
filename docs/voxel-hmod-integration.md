@@ -98,7 +98,7 @@ Confirm that the mod API permits:
 - opening UDP sockets to the server-announced endpoint;
 - delivering connection/disconnect and app lifecycle events.
 
-The public Cha0sCollective/Horizon 26.3 API sources inspected for this prototype document custom payloads and UI hooks, but do not establish a mod-facing UDP socket API or a mod-facing audio device API. Newer Horizon documentation describes a native UDP socket capability, but that is not evidence that Voxel's embedded 26.3 build contains it. Treat UDP and audio access as unverified until the exact SDK bundled with Voxel is checked. If Voxel's sandbox restricts UDP or plugin messages, the HMOD integration cannot be completed solely inside the mod without an approved host extension.
+The earlier public 26.3 fork revision inspected for the first UI prototype did not establish a mod-facing UDP socket or audio API. A later published signed SDK (`b7fad5b4222906033b3a3621924169e9256b1eee`) does expose `ClientHost::open_udp_socket` and `ClientHost::open_audio_stream`; its microphone capture method is present but explicitly has no capture backend yet. The current HMOD test is pinned to that published SDK so it can be compiled, but this does not establish that Voxel 0.17.1 embeds the same Horizon/Mixins revisions. Confirm Voxel's exact SDK before claiming device compatibility. If Voxel's sandbox restricts UDP or plugin messages, the HMOD integration cannot be completed solely inside the mod without an approved host extension.
 
 ## Security and privacy boundaries
 
