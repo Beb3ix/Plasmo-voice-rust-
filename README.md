@@ -16,9 +16,10 @@ This repository extracts the protocol and audio crates from the Horizon iOS inte
 - [x] Per-source Opus/PCM receive routing, bounded pending-source queue, source-info requests and source-end handling
 - [x] Portable PCM-to-Opus capture pipeline with encrypted UDP PlayerAudio transmission and TCP PlayerAudioEnd payload
 - [x] Unified portable runtime facade joining control events to per-source audio playout
+- [x] Per-source/per-player mute and global deafen state with immediate queue flushing
 - [ ] Horizon game-loop, spatial mixer and platform audio-device integration
-- [ ] Microphone capture and speaker playback on iOS
-- [ ] Push-to-talk, mute/deafen and user-facing settings
+- [ ] Physical microphone capture and speaker playback on iOS
+- [ ] Push-to-talk, voice activity detection and user-facing settings UI
 - [ ] End-to-end interoperability test against an unmodified Paper + Plasmo Voice server
 - [ ] Horizon `.hmod` packaging
 
@@ -30,7 +31,7 @@ This repository extracts the protocol and audio crates from the Horizon iOS inte
 - `crates/horizon-voice-audio` — Opus framing, encoder/decoder wrappers and jitter buffer.
 - `crates/horizon-voice-session` — transport-independent control-channel state machine, UDP lifecycle actions and encrypted datagram helpers.
 - `crates/horizon-voice-udp` — non-blocking connected UDP socket, ping handshake/keep-alive, encrypted PlayerAudio send path and authenticated/decrypted receive path.
-- `crates/horizon-voice-runtime` — unified session facade, per-source Opus/PCM receive router, source metadata lifecycle, bounded pre-metadata buffering and PCM-to-Opus transmit pipeline.
+- `crates/horizon-voice-runtime` — unified session facade, per-source Opus/PCM receive router, source metadata lifecycle, per-player mute/global deafen, bounded pre-metadata buffering and PCM-to-Opus transmit pipeline.
 - `docs/host-integration.md` — host adapter contract for control packets, UDP polling, source metadata, playout and microphone PCM.
 - `docs/` — protocol, platform and integration notes.
 
