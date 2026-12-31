@@ -9,6 +9,7 @@ description = "Per-source Plasmo Voice receive routing and Opus playout"
 [dependencies]
 horizon-voice-protocol = { path = "../horizon-voice-protocol" }
 horizon-voice-audio = { path = "../horizon-voice-audio" }
+horizon-voice-session = { path = "../horizon-voice-session" }
 
 [lints]
 workspace = true
