@@ -133,6 +133,18 @@ The earlier public 26.3 fork revision inspected for the first UI prototype did n
 
 A successful SDK CI run is not evidence that these host-level criteria pass.
 
+## Separate direct Horizon engine integration
+
+There is also a source-overlay prototype under `integration/horizon/crates/horizon-client`, separate from the `.hmod` adapter above. It contains a more complete in-engine route:
+
+- `net.rs` routes the original `plasmo:voice/v2` play custom payload to the game loop and sends replies over the existing Minecraft connection.
+- `game/remote.rs` implements the PlayerInfo request, RSA-2048 public-key exchange, AES config decryption, server-announced UDP endpoint, encrypted UDP worker, source/player metadata, jitter buffering and Opus decode.
+- `audio.rs` contains CPAL microphone capture, Opus transmit framing, bounded PCM playout queues and spatial mixing.
+- `horizon-ios/ios.rs` configures the iOS voice audio session; `game/touch.rs` contains an in-game touch Voice panel and microphone toggle.
+
+This direct engine path is **not** the `.hmod` implementation. The pinned public Mod API's missing microphone backend does not describe CPAL capture in the engine source overlay. Conversely, this overlay depends on the matching Horizon game source tree and its workspace crates; the files committed here are not a standalone Cargo workspace and are not compiled by the root `cargo test --workspace` or the HMOD workflow.
+
+A source review has identified and patched endpoint replacement/re-handshake cleanup, invalid UDP-port truncation, and HUD readiness reporting in the overlay. Those changes still require compilation inside the exact Horizon workspace, an iOS build and device testing. They do not establish that Voxel 0.17.1 uses the same source revision or exposes the required engine APIs.
 ## Current implementation snapshot
 
 The repository contains `integration/horizon/hmod/src/lib.rs`, a native-mod UI and host-capability prototype:
