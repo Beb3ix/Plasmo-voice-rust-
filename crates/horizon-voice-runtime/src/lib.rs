@@ -236,15 +236,9 @@ impl VoiceAudioRouter {
                     source_state: *source_state,
                 };
                 if self.sources.contains_key(source_id) {
-                    self.apply_pending(*source_id, pending);
-                    let source = self.sources.get(source_id).expect("source checked");
-                    let sequence = match &datagram.packet {
-                        VoicePacket::SourceAudio { frame, .. } => frame.sequence,
-                        _ => unreachable!(),
-                    };
-                    let _ = source;
-                    let _ = sequence;
-                    Ok(RouteResult::Queued(InsertResult::Inserted))
+                    let result = self.apply_pending(*source_id, pending)
+                        .unwrap_or(InsertResult::Inserted);
+                    Ok(RouteResult::Queued(result))
                 } else {
                     let entry = self.pending.entry(*source_id).or_insert_with(|| PendingSource {
                         created_at_ms: now_ms,
@@ -262,15 +256,23 @@ impl VoiceAudioRouter {
         }
     }
 
-    fn apply_pending(&mut self, source_id: [u8; 16], packet: PendingPacket) {
-        let Some(source) = self.sources.get_mut(&source_id) else { return };
+    fn apply_pending(
+        &mut self,
+        source_id: [u8; 16],
+        packet: PendingPacket,
+    ) -> Option<InsertResult> {
+        let source = self.sources.get_mut(&source_id)?;
         match packet {
             PendingPacket::Audio { sequence, data, distance, source_state } => {
-                source.jitter.insert(sequence, data);
+                let result = source.jitter.insert(sequence, data);
                 source.distance = distance;
                 source.source_state = source_state;
+                Some(result)
             }
-            PendingPacket::End { sequence } => source.jitter.mark_end(sequence),
+            PendingPacket::End { sequence } => {
+                source.jitter.mark_end(sequence);
+                None
+            }
         }
     }
 
