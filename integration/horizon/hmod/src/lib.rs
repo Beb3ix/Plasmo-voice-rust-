@@ -5,11 +5,12 @@
 
 use mod_api::client::widgets::{Button, Outcome, WidgetId, Widgets};
 use mod_api::{
-    self, ClientHost, GuiRenderPostEvent, Hooks, InputKeyEvent, KeyAction, Flow,
+    self, ClientHost, ClientTickPreEvent, GuiRenderPostEvent, Hooks, InputKeyEvent, KeyAction, Flow,
     ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
     ScreenRenderPostEvent, Text,
 };
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const PANEL_ID: &str = "plasmo_voice";
 
@@ -20,15 +21,15 @@ struct VoicePanel {
 }
 
 impl VoicePanel {
-    fn new(width: f32) -> Self {
+    fn new(width: f32, panel_top: f32) -> Self {
         let left = (width / 2.0 - 104.0).max(8.0);
         let mut widgets = Widgets::new();
         let mic = widgets.add_button(Button::new(
-            [left, 112.0, 112.0, 28.0],
+            [left, panel_top + 82.0, 112.0, 28.0],
             Text::literal("Microphone: test"),
         ));
         let close = widgets.add_button(Button::new(
-            [left + 120.0, 112.0, 88.0, 28.0],
+            [left + 120.0, panel_top + 82.0, 88.0, 28.0],
             Text::literal("Close"),
         ));
         Self { widgets, mic, close }
@@ -39,6 +40,7 @@ impl VoicePanel {
 struct PlasmoVoiceMod {
     panel: Mutex<Option<VoicePanel>>,
     mic_test_enabled: Mutex<bool>,
+    close_requested: AtomicBool,
 }
 
 impl PlasmoVoiceMod {
@@ -111,7 +113,7 @@ impl Hooks for PlasmoVoiceMod {
         );
 
         let mut panel = self.panel.lock().unwrap();
-        let panel = panel.get_or_insert_with(|| VoicePanel::new(width));
+        let panel = panel.get_or_insert_with(|| VoicePanel::new(width, panel_top));
         let _ = panel.widgets.draw(&mut *event.draw, host, event.screen.mouse);
     }
 
