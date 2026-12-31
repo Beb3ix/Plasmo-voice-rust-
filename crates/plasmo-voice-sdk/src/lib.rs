@@ -10,6 +10,13 @@ pub use horizon_voice_runtime as runtime;
 pub use horizon_voice_session as session;
 pub use horizon_voice_udp as udp;
 
+pub use horizon_voice_runtime::{
+    DecodedVoiceFrame, SelfSourceStatus, VoiceAudioRouter, VoiceCapturePipeline,
+    VoicePlayout, VoiceRuntime, VoiceTransmitGate,
+};
+pub use horizon_voice_session::{SessionAction, SessionError, VoiceSession, VoiceSessionState};
+pub use horizon_voice_udp::{UdpEvent, UdpHealth, UdpTransportError, UdpVoiceTransport};
+
 use std::collections::BTreeMap;
 
 /// Platform-neutral preferences. The host launcher is responsible for persistence.
