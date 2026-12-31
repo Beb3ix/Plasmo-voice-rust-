@@ -39,7 +39,7 @@ jobs:
           if marker not in content:
               raise SystemExit("generated manifest has no [native] table")
           if "udp_socket" not in content:
-              content = content.replace(marker, marker + "\\nudp_socket = true", 1)
+              content = content.replace(marker, marker + "\nudp_socket = true", 1)
           manifest.write_text(content)
           PY
         working-directory: ${{ github.workspace }}/integration/horizon/hmod
