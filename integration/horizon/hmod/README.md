@@ -33,7 +33,7 @@ The output is `target/horizon-mod/plasmo_voice.hmod`. Install it only into a dis
 - The source demonstrates a native mod entrypoint, HUD render hook and global pointer hit-test.
 - It draws a visible Voice badge; a primary pointer press inside its bounds opens the panel and is consumed so it does not hit the game.
 - F8 remains as a desktop diagnostic fallback.
-- The panel uses Horizon's documented widget layer and mouse press/release hooks. Its microphone button currently toggles only a test state; it does not capture audio.
+- The panel uses Horizon's documented widget layer and mouse press/release hooks. It explicitly reports microphone capture as unavailable instead of presenting a nonfunctional test toggle; the published SDK has no capture backend.
 - The pointer path is implemented against Horizon's public API. Whether Voxel's iOS build translates touchscreen taps into the same pointer events still requires testing on the actual device.
 - No audio capture, UDP handshake or Plasmo control-channel connection is started by this prototype yet.
 
