@@ -414,8 +414,9 @@ impl JitterBuffer {
     /// marker is consumed after that sequence (including PLC for missing frames).
     pub fn mark_end(&mut self, sequence: i64) {
         let anchor = self.next_sequence.or_else(|| self.frames.keys().next().copied());
+        let capacity = i64::try_from(self.capacity).unwrap_or(i64::MAX);
         let bounded = anchor.map_or(sequence, |next| {
-            sequence.min(next.saturating_add(self.capacity as i64))
+            sequence.min(next.saturating_add(capacity))
         });
         self.end_sequence = Some(bounded);
     }
