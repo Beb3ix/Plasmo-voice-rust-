@@ -20,9 +20,12 @@ This repository provides a launcher-independent Rust client SDK for the original
 - [x] Portable microphone transmit gate for voice-disable, mute and push-to-talk state
 - [ ] Host adapters for Horizon desktop, Horizon iOS, Voxel iOS and other launchers
 - [ ] Physical microphone capture and speaker playback on iOS
-- [ ] Native Voice UI in Horizon iOS and Voxel iOS (in-game HUD button + touch panel)\n- [ ] Desktop Voice settings and in-game controls
+- [ ] Complete native Voice UI in Horizon iOS and Voxel iOS (in-game HUD button + touch panel)
+- [ ] Desktop Voice settings and in-game controls
 - [ ] End-to-end interoperability test against an unmodified Paper + Plasmo Voice server
-- [ ] Horizon `.hmod` packaging
+- [x] Horizon-native diagnostic HMOD HUD prototype and CI artifact packaging
+- [ ] Complete Plasmo control-channel handler and UDP/audio integration in HMOD
+- [ ] Verify the HMOD against Voxel 0.17.1's exact embedded SDK on a physical iOS device
 
 **Important:** this is an in-progress native client port, not yet a complete working voice-chat client. Passing crate tests does not establish end-to-end server compatibility.
 
@@ -32,8 +35,10 @@ This repository provides a launcher-independent Rust client SDK for the original
 - `crates/horizon-voice-audio` — Opus framing, encoder/decoder wrappers and jitter buffer.
 - `crates/horizon-voice-session` — transport-independent control-channel state machine, UDP lifecycle actions and encrypted datagram helpers.
 - `crates/horizon-voice-udp` — non-blocking connected UDP socket, ping handshake/keep-alive, encrypted PlayerAudio send path and authenticated/decrypted receive path.
-- `crates/horizon-voice-runtime` — unified session facade, per-source Opus/PCM receive router, source metadata lifecycle, per-player mute/global deafen, bounded pre-metadata buffering and PCM-to-Opus transmit pipeline.\n- `crates/plasmo-voice-sdk` — launcher-independent public facade, shared settings model, Voice UI state/actions and audio-device descriptors.
-- `docs/host-integration.md` — low-level host adapter contract for control packets, UDP polling, source metadata, playout and microphone PCM.\n- `docs/launcher-integration.md` — cross-launcher architecture and UI requirements for desktop and iOS hosts.
+- `crates/horizon-voice-runtime` — unified session facade, per-source Opus/PCM receive router, source metadata lifecycle, per-player mute/global deafen, bounded pre-metadata buffering and PCM-to-Opus transmit pipeline.
+- `crates/plasmo-voice-sdk` — launcher-independent public facade, shared settings model, Voice UI state/actions and audio-device descriptors.
+- `docs/host-integration.md` — low-level host adapter contract for control packets, UDP polling, source metadata, playout and microphone PCM.
+- `docs/launcher-integration.md` — cross-launcher architecture and UI requirements for desktop and iOS hosts.
 - `docs/horizon-adapter.md` — migration plan from the reference Horizon snapshot to the portable runtime and mixer.
 - `docs/` — protocol, platform and integration notes.
 
