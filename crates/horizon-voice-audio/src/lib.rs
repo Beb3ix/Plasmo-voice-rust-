@@ -341,6 +341,7 @@ pub struct JitterBuffer {
     prebuffer_frames: usize,
     capacity: usize,
     end_sequence: Option<i64>,
+    consecutive_losses: usize,
 }
 
 impl Default for JitterBuffer {
@@ -360,6 +361,7 @@ impl JitterBuffer {
             prebuffer_frames: prebuffer_frames.clamp(1, capacity),
             capacity,
             end_sequence: None,
+            consecutive_losses: 0,
         }
     }
 
@@ -443,10 +445,36 @@ impl JitterBuffer {
         };
 
         self.next_sequence = Some(next.saturating_add(1));
-        match self.frames.remove(&next) {
-            Some(packet) => PlayoutFrame::Packet(packet),
-            None => PlayoutFrame::Lost,
+        if let Some(packet) = self.frames.remove(&next) {
+            self.consecutive_losses = 0;
+            return PlayoutFrame::Packet(packet);
         }
+
+        let next_buffered = self.frames.keys().next().copied();
+        if let Some(future) = next_buffered {
+            if self.consecutive_losses >= 5 {
+                self.next_sequence = Some(future);
+                self.consecutive_losses = 0;
+                return self.pop_next();
+            }
+            self.consecutive_losses += 1;
+            return PlayoutFrame::Lost;
+        }
+
+        if let Some(end) = self.end_sequence {
+            if self.consecutive_losses >= 5 {
+                self.next_sequence = Some(end.saturating_add(1));
+                self.reset();
+                return PlayoutFrame::Ended;
+            }
+            self.consecutive_losses += 1;
+            return PlayoutFrame::Lost;
+        }
+
+        // Do not synthesize PLC forever when the network simply has no new
+        // packet yet. Wait until a later sequence proves that a frame was lost.
+        self.next_sequence = Some(next);
+        PlayoutFrame::Waiting
     }
 
     /// Drop queued packets and restart prebuffering (e.g. after source recreation).
@@ -454,6 +482,7 @@ impl JitterBuffer {
         self.frames.clear();
         self.next_sequence = None;
         self.end_sequence = None;
+        self.consecutive_losses = 0;
     }
 }
 
@@ -600,8 +629,23 @@ mod tests {
         assert_eq!(buffer.pop_next(), PlayoutFrame::Packet(vec![20]));
         assert_eq!(buffer.insert(20, vec![0]), InsertResult::Late);
         assert_eq!(buffer.insert(30, vec![30]), InsertResult::TooFarAhead);
+        assert_eq!(buffer.insert(23, vec![23]), InsertResult::Inserted);
         assert_eq!(buffer.pop_next(), PlayoutFrame::Packet(vec![21]));
         assert_eq!(buffer.pop_next(), PlayoutFrame::Lost);
+        assert_eq!(buffer.pop_next(), PlayoutFrame::Packet(vec![23]));
+    }
+
+    #[test]
+    fn jitter_buffer_waits_without_future_packets_and_limits_plc_bursts() {
+        let mut buffer = JitterBuffer::new(1, 16);
+        assert_eq!(buffer.insert(1, vec![1]), InsertResult::Inserted);
+        assert_eq!(buffer.insert(10, vec![10]), InsertResult::Inserted);
+        assert_eq!(buffer.pop_next(), PlayoutFrame::Packet(vec![1]));
+        for _ in 0..5 {
+            assert_eq!(buffer.pop_next(), PlayoutFrame::Lost);
+        }
+        assert_eq!(buffer.pop_next(), PlayoutFrame::Packet(vec![10]));
+        assert_eq!(buffer.pop_next(), PlayoutFrame::Waiting);
     }
 
     #[test]
