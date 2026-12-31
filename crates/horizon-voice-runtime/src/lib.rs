@@ -153,6 +153,7 @@ enum PendingPacket {
 struct PendingSource {
     created_at_ms: i64,
     packets: VecDeque<PendingPacket>,
+    info_requested: bool,
 }
 
 /// Maintains independent decoder and jitter state for each Plasmo Voice source.
@@ -166,6 +167,20 @@ impl VoiceAudioRouter {
     pub fn source_count(&self) -> usize { self.sources.len() }
     pub fn pending_source_count(&self) -> usize { self.pending.len() }
     pub fn pending_source_ids(&self) -> impl Iterator<Item = &[u8; 16]> { self.pending.keys() }
+
+    /// Return source IDs that need a TCP SourceInfoRequest. Each pending source
+    /// is returned once; it becomes eligible again only after its buffer expires.
+    pub fn take_source_info_requests(&mut self) -> Vec<[u8; 16]> {
+        let mut requests = Vec::new();
+        for (source_id, pending) in &mut self.pending {
+            if !pending.info_requested {
+                pending.info_requested = true;
+                requests.push(*source_id);
+            }
+        }
+        requests
+    }
+
     pub fn contains_source(&self, source_id: &[u8; 16]) -> bool { self.sources.contains_key(source_id) }
     pub fn source_ids(&self) -> impl Iterator<Item = &[u8; 16]> { self.sources.keys() }
 
@@ -245,6 +260,7 @@ impl VoiceAudioRouter {
                     let entry = self.pending.entry(*source_id).or_insert_with(|| PendingSource {
                         created_at_ms: now_ms,
                         packets: VecDeque::new(),
+                        info_requested: false,
                     });
                     if entry.packets.len() >= MAX_PENDING_PACKETS_PER_SOURCE {
                         entry.packets.pop_front();
@@ -285,6 +301,7 @@ impl VoiceAudioRouter {
             let entry = self.pending.entry(source_id).or_insert_with(|| PendingSource {
                 created_at_ms: now_ms,
                 packets: VecDeque::new(),
+                info_requested: false,
             });
             if entry.packets.len() >= MAX_PENDING_PACKETS_PER_SOURCE {
                 entry.packets.pop_front();
@@ -446,6 +463,15 @@ impl VoiceRuntime {
         Ok(self.audio.push_datagram(datagram, now_ms)?)
     }
 
+    /// Build one serverbound SourceInfoRequest payload for every newly unknown source.
+    pub fn take_source_info_request_payloads(&mut self) -> Vec<Vec<u8>> {
+        self.audio
+            .take_source_info_requests()
+            .iter()
+            .map(ControlPacket::encode_source_info_request)
+            .collect()
+    }
+
     pub fn next_playout(
         &mut self,
         source_id: &[u8; 16],
@@ -541,6 +567,17 @@ mod tests {
         router.register_source(source_info(source_id, false, [0x44; 16]), 20).unwrap();
         assert_eq!(router.pending_source_count(), 0);
         assert!(router.contains_source(&source_id));
+    }
+
+    #[test]
+    fn unknown_source_info_requests_are_emitted_once_until_expiry() {
+        let mut router = VoiceAudioRouter::new();
+        let source_id = [0x5a; 16];
+        router.push_datagram(&source_packet(source_id, 1, opus_frame()), 10).unwrap();
+        assert_eq!(router.take_source_info_requests(), vec![source_id]);
+        assert!(router.take_source_info_requests().is_empty());
+        router.register_source(source_info(source_id, false, [0x44; 16]), 20).unwrap();
+        assert!(router.take_source_info_requests().is_empty());
     }
 
     #[test]
