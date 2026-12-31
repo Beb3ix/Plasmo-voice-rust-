@@ -416,6 +416,19 @@ impl VoiceAudioRouter {
         for id in ids { self.remove_source(&id); }
     }
 
+    /// Flush queued audio and recreate decoder state after a UDP reconnect.
+    /// Source metadata is retained; pending packets and refresh timers are discarded.
+    pub fn reset_streams(&mut self) -> Result<(), RouterError> {
+        for source in self.sources.values_mut() {
+            source.jitter.reset();
+            source.decoder = Decoder::new(&source.info)?;
+        }
+        self.pending.clear();
+        self.refresh_requests.clear();
+        self.last_source_info_request_ms.clear();
+        Ok(())
+    }
+
     pub fn clear(&mut self) {
         self.sources.clear();
         self.pending.clear();
@@ -627,6 +640,12 @@ impl VoiceRuntime {
 
     pub fn mark_udp_connected(&mut self) -> Result<(), VoiceRuntimeError> {
         self.session.mark_udp_connected()?;
+        Ok(())
+    }
+
+    pub fn mark_udp_disconnected(&mut self) -> Result<(), VoiceRuntimeError> {
+        self.session.mark_udp_disconnected();
+        self.audio.reset_streams()?;
         Ok(())
     }
 
