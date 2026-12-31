@@ -51,6 +51,17 @@ pub enum UdpHealth {
     TimedOut,
 }
 
+/// Events emitted by the UDP receive loop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UdpEvent {
+    /// First valid server Ping: the host should call VoiceSession::mark_udp_connected().
+    Connected,
+    /// A subsequent server Ping was received and answered.
+    KeepAlive,
+    /// An authenticated and, for audio, decrypted server datagram.
+    Packet(Datagram),
+}
+
 /// Non-blocking UDP socket connected to the server-announced voice endpoint.
 /// Call session.mark_udp_connected() after construction, then poll tick() and try_recv().
 pub struct UdpVoiceTransport {
@@ -171,12 +182,12 @@ impl UdpVoiceTransport {
 
     /// Receive one datagram. Ping updates keep-alive and is echoed; audio is
     /// authenticated/decrypted by VoiceSession and returned to the caller.
-    /// Returns None when no packet is ready or a ping was handled.
+    /// The first Ping returns Connected so the host can complete the session handshake.
     pub fn try_recv(
         &mut self,
         session: &VoiceSession,
         now_ms: i64,
-    ) -> Result<Option<Datagram>, UdpTransportError> {
+    ) -> Result<Option<UdpEvent>, UdpTransportError> {
         let mut buffer = [0u8; RECEIVE_BUFFER_SIZE];
         let length = match self.socket.recv(&mut buffer) {
             Ok(length) => length,
@@ -189,18 +200,21 @@ impl UdpVoiceTransport {
         let packet = Datagram::decode_clientbound(&buffer[..length], secret)
             .map_err(|error| UdpTransportError::Io(io::Error::new(io::ErrorKind::InvalidData, error)))?;
         if matches!(packet.packet, VoicePacket::Ping { .. }) {
+            let was_connected = self.last_keep_alive_ms.is_some();
             self.last_keep_alive_ms = Some(now_ms);
             let reply = Datagram {
                 header: Header { kind: PacketKind::Ping, secret: *secret, timestamp_ms: now_ms },
                 packet: VoicePacket::Ping { time_ms: now_ms, server: None },
             };
             self.send_datagram(&reply)?;
-            return Ok(None);
+            return Ok(Some(if was_connected { UdpEvent::KeepAlive } else { UdpEvent::Connected }));
         }
         if session.state() != VoiceSessionState::Ready {
             return Ok(None);
         }
-        session.decode_audio_datagram(&buffer[..length]).map(Some).map_err(Into::into)
+        session.decode_audio_datagram(&buffer[..length])
+            .map(|packet| Some(UdpEvent::Packet(packet)))
+            .map_err(Into::into)
     }
 
     fn send_datagram(&self, datagram: &Datagram) -> Result<usize, UdpTransportError> {
@@ -278,7 +292,10 @@ mod tests {
         }.encode().unwrap();
         server.send_to(&response, client_addr).unwrap();
 
-        assert_eq!(transport.try_recv(&session, 1_001).unwrap(), None);
+        assert_eq!(
+            transport.try_recv(&session, 1_001).unwrap(),
+            Some(UdpEvent::Connected)
+        );
         assert_eq!(transport.health(1_001), UdpHealth::Connected);
 
         let (length, _) = server.recv_from(&mut buffer).unwrap();
