@@ -25,7 +25,7 @@ impl std::fmt::Display for UdpTransportError {
             Self::Session(error) => write!(f, "voice session error: {error}"),
             Self::Io(error) => write!(f, "UDP transport error: {error}"),
             Self::NoResolvedAddress => f.write_str("voice UDP endpoint resolved to no addresses"),
-            Self::MissingFallbackHost => f.write_str("server announced 0.0.0.0; the Minecraft server host is required as fallback"),
+            Self::MissingFallbackHost => f.write_str("server announced an unspecified address; the Minecraft server host is required as fallback"),
             Self::PartialDatagram { expected, sent } => write!(f, "UDP sent a partial datagram ({sent}/{expected} bytes)"),
         }
     }
@@ -54,7 +54,7 @@ pub enum UdpHealth {
 /// Events emitted by the UDP receive loop.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UdpEvent {
-    /// First valid server Ping: the host should call VoiceSession::mark_udp_connected().
+    /// First valid server Ping: the host should pass this event to VoiceRuntime::handle_udp_event().
     Connected,
     /// A subsequent server Ping was received and answered.
     KeepAlive,
@@ -85,7 +85,7 @@ impl UdpVoiceTransport {
         Self::connect_with_fallback(session, None)
     }
 
-    /// Connect using the Minecraft server host when Plasmo Voice announces 0.0.0.0.
+    /// Connect using the Minecraft server host when Plasmo Voice announces an unspecified IP address.
     pub fn connect_with_fallback(
         session: &VoiceSession,
         minecraft_server_host: Option<&str>,
