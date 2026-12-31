@@ -260,6 +260,10 @@ impl VoiceAudioRouter {
                 self.remove_line(line_id);
                 Ok(())
             }
+            ControlPacket::SourceLinePlayerRemove { line_id, player_id } => {
+                self.remove_line_player(line_id, player_id);
+                Ok(())
+            }
             _ => Ok(()),
         }
     }
@@ -441,6 +445,19 @@ impl VoiceAudioRouter {
     pub fn remove_line(&mut self, line_id: &[u8; 16]) {
         let ids = self.sources.iter().filter_map(|(id, source)| {
             (source.info.line_id == *line_id).then_some(*id)
+        }).collect::<Vec<_>>();
+        for id in ids { self.remove_source(&id); }
+    }
+
+    pub fn remove_line_player(&mut self, line_id: &[u8; 16], player_id: &[u8; 16]) {
+        let ids = self.sources.iter().filter_map(|(id, source)| {
+            let belongs_to_line = source.info.line_id == *line_id;
+            let belongs_to_player = match &source.info.extra {
+                VoiceSourceExtra::Player(player) => player.uuid == *player_id,
+                VoiceSourceExtra::Direct { sender: Some(profile), .. } => profile.uuid == *player_id,
+                _ => false,
+            };
+            (belongs_to_line && belongs_to_player).then_some(*id)
         }).collect::<Vec<_>>();
         for id in ids { self.remove_source(&id); }
     }
@@ -807,6 +824,26 @@ mod tests {
         router.register_source(source_info(source_id, false, [0x44; 16]), 20).unwrap();
         assert_eq!(router.pending_source_count(), 0);
         assert!(router.contains_source(&source_id));
+    }
+
+    #[test]
+    fn source_line_player_remove_only_removes_that_players_line_sources() {
+        let mut router = VoiceAudioRouter::new();
+        let line_id = [0x22; 16];
+        let first_player = [0x41; 16];
+        let second_player = [0x42; 16];
+        let first_source = [0x51; 16];
+        let second_source = [0x52; 16];
+        router.register_source(source_info(first_source, false, first_player), 0).unwrap();
+        let mut second = source_info(second_source, false, second_player);
+        second.line_id = line_id;
+        router.register_source(second, 1).unwrap();
+        router.apply_control_packet(
+            &ControlPacket::SourceLinePlayerRemove { line_id, player_id: first_player },
+            2,
+        ).unwrap();
+        assert!(!router.contains_source(&first_source));
+        assert!(router.contains_source(&second_source));
     }
 
     #[test]
