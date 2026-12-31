@@ -54,13 +54,13 @@ The new `horizon-voice-session` crate separates protocol negotiation from Horizo
 - `Configured` signals that the AES key and server voice parameters have been negotiated.
 - `ControlEvent` forwards player/source/activation/source-line metadata to the host's game model.
 
-The host reports successful or lost UDP transport with `mark_udp_connected` and `mark_udp_disconnected`. The session reaches `Ready` only after both a valid ConfigPacket and a successful UDP connection. Audio helpers validate the datagram secret and encrypt/decrypt only the audio-frame payload. The host still owns socket polling, reconnect policy, microphone devices, 20 ms scheduling and spatial playback.
+The host reports socket creation with `mark_udp_socket_open`, then reports the first valid server Ping with `mark_udp_connected`; loss resets both with `mark_udp_disconnected`. The session reaches `Ready` only after ConfigPacket, an open socket and a completed Ping handshake. Audio helpers validate the datagram secret and encrypt/decrypt only the audio-frame payload. The host still owns socket polling, reconnect policy, microphone devices, 20 ms scheduling and spatial playback.
 
 ## Current portable workspace runtime
 
 The standalone workspace now contains additional crates beyond the Horizon reference snapshot:
 
-- `horizon-voice-udp` — connected non-blocking UDP socket, initial address probe, Ping reply handling, keep-alive health and encrypted PlayerAudio send/authenticated receive.
+- `horizon-voice-udp` — connected non-blocking UDP socket, initial address probe, Ping reply handling, explicit first-Ping readiness event, keep-alive health and encrypted PlayerAudio send/authenticated receive.
 - `horizon-voice-runtime` — a facade joining `VoiceSession` control events to a per-source audio router. It buffers a bounded number of audio packets while SourceInfo is pending, exposes one-shot/rate-limited SourceInfoRequest payloads, handles player/source-line cleanup and routes source-state changes.
 - The receive router creates an independent Opus decoder and jitter buffer for each source, supports raw little-endian PCM sources, uses Opus PLC for missing packets, drains SourceAudioEnd markers and bounds the end-marker PLC gap.
 - `VoiceCapturePipeline` accepts f32 microphone PCM from a host callback worker, resamples and assembles 20 ms Opus frames, sends encrypted PlayerAudio datagrams through the UDP transport and builds the TCP PlayerAudioEnd payload.
