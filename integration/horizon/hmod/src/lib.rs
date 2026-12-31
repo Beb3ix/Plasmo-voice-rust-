@@ -22,7 +22,7 @@ struct VoicePanel {
 }
 
 impl VoicePanel {
-    fn new(width: f32, panel_top: f32) -> Self {
+    fn new(width: f32, height: f32, panel_top: f32) -> Self {
         let left = (width / 2.0 - 104.0).max(8.0);
         let mut widgets = Widgets::new();
         let mic = widgets.add_button(Button::new(
@@ -33,7 +33,7 @@ impl VoicePanel {
             [left + 120.0, panel_top + 82.0, 88.0, 28.0],
             Text::literal("Close"),
         ));
-        Self { size: [width, panel_top], widgets, mic, close }
+        Self { size: [width, height], widgets, mic, close }
     }
 }
 
@@ -138,8 +138,8 @@ impl Hooks for PlasmoVoiceMod {
         );
 
         let mut panel = self.panel.lock().unwrap();
-        if panel.as_ref().map_or(true, |current| current.size != [width, panel_top]) {
-            *panel = Some(VoicePanel::new(width, panel_top));
+        if panel.as_ref().map_or(true, |current| current.size != [width, height]) {
+            *panel = Some(VoicePanel::new(width, height, panel_top));
         }
         let panel = panel.as_mut().expect("panel was initialized");
         let mic_enabled = *self.mic_test_enabled.lock().unwrap();
