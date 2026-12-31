@@ -33,7 +33,7 @@ Every 20 ms, collect the active source IDs and call `runtime.next_playout(&sourc
 - `Ended { source_id }`: stop that source's output channel.
 - `None`: the jitter buffer is waiting for its prebuffer or for a later sequence to prove packet loss.
 
-The router maintains independent decoders and jitter buffers. It does not own an output device or spatial mixer.
+The router maintains independent decoders and jitter buffers. `runtime.set_player_muted(player_id, true/false)` mutes one player's sources; `runtime.set_deafened(true/false)` flushes and suppresses all remote sources. The host still owns the UI, output device and spatial mixer.
 
 ## 4. Transmit microphone audio
 
