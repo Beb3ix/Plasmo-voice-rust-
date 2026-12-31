@@ -26,11 +26,11 @@ impl VoicePanel {
         let left = (width / 2.0 - 104.0).max(8.0);
         let mut widgets = Widgets::new();
         let mic = widgets.add_button(Button::new(
-            [left, panel_top + 82.0, 112.0, 28.0],
+            [left, panel_top + 112.0, 112.0, 28.0],
             Text::literal("Microphone: test"),
         ));
         let close = widgets.add_button(Button::new(
-            [left + 120.0, panel_top + 82.0, 88.0, 28.0],
+            [left + 120.0, panel_top + 112.0, 88.0, 28.0],
             Text::literal("Close"),
         ));
         Self { size: [width, height], widgets, mic, close }
