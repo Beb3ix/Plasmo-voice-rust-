@@ -30,10 +30,11 @@ The output is `target/horizon-mod/plasmo_voice.hmod`. Install it only into a dis
 
 ## Prototype status
 
-- The source demonstrates a real native mod entrypoint and a HUD render hook.
-- It draws a visible Voice prototype badge and an F8 diagnostic hint.
-- F8 opens a touch-operable diagnostic screen through the documented mod-screen API.
-- This is not yet the final iOS HUD button: the current prototype does not bind a tap on the HUD badge to open the panel.
-- No audio, UDP handshake or Plasmo control-channel connection is started by this prototype yet.
+- The source demonstrates a native mod entrypoint, HUD render hook and global pointer hit-test.
+- It draws a visible Voice badge; a primary pointer press inside its bounds opens the panel and is consumed so it does not hit the game.
+- F8 remains as a desktop diagnostic fallback.
+- The panel uses Horizon's documented widget layer and mouse press/release hooks. Its microphone button currently toggles only a test state; it does not capture audio.
+- The pointer path is implemented against Horizon's public API. Whether Voxel's iOS build translates touchscreen taps into the same pointer events still requires testing on the actual device.
+- No audio capture, UDP handshake or Plasmo control-channel connection is started by this prototype yet.
 
 The next integration step is to add the documented global pointer/touch event hook to hit-test the HUD badge, then connect the network and audio bridges. Do not claim Voxel compatibility until the generated package loads and the UI is tested on the actual Voxel 26.3 engine.
