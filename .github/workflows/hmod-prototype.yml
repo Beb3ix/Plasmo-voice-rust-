@@ -24,7 +24,7 @@ jobs:
         run: cargo install --locked --git https://github.com/Cha0sCollective/Horizon cargo-horizon-mod
 
       - name: Generate pinned Horizon 26.3 native mod project
-        run: cargo horizon-mod new plasmo_voice --template native --horizon ae632edf48f6cae3ba52a5c81523ec712488c9cc
+        run: cargo horizon-mod new plasmo_voice --template native --horizon b7fad5b4222906033b3a3621924169e9256b1eee
         working-directory: ${{ github.workspace }}/integration/horizon/hmod
 
       - name: Install prototype source
