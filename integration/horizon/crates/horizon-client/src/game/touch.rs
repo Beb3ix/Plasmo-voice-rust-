@@ -577,7 +577,7 @@ impl Game<'_> {
             let connected = self
                 .remote
                 .as_ref()
-                .is_some_and(|remote| remote.voice_udp.is_some() && remote.voice_aes_key.is_some());
+                .is_some_and(super::remote::Remote::voice_udp_connected);
             let status = if connected {
                 "Plasmo Voice: подключён"
             } else if self.remote.is_some() {
