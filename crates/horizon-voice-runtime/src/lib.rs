@@ -340,7 +340,7 @@ impl VoiceAudioRouter {
         if let Some(pending) = self.pending.remove(&id) {
             if now_ms.saturating_sub(pending.created_at_ms) <= PENDING_SOURCE_TTL_MS {
                 for packet in pending.packets {
-                    self.apply_pending(id, packet);
+                    self.apply_pending(id, packet)?;
                 }
             }
         }
@@ -377,7 +377,7 @@ impl VoiceAudioRouter {
                     if state_diff >= 10 {
                         return Ok(RouteResult::DroppedStaleSourceState);
                     }
-                    let result = self.apply_pending(*source_id, pending)
+                    let result = self.apply_pending(*source_id, pending)?
                         .unwrap_or(InsertResult::Inserted);
                     Ok(RouteResult::Queued(result))
                 } else {
@@ -409,18 +409,21 @@ impl VoiceAudioRouter {
         &mut self,
         source_id: [u8; 16],
         packet: PendingPacket,
-    ) -> Option<InsertResult> {
-        let source = self.sources.get_mut(&source_id)?;
+    ) -> Result<Option<InsertResult>, RouterError> {
+        let Some(source) = self.sources.get_mut(&source_id) else { return Ok(None) };
         match packet {
             PendingPacket::Audio { sequence, data, distance, source_state } => {
+                if source.jitter.end_sequence().is_some_and(|end| sequence > end) {
+                    source.decoder = Decoder::new(&source.info)?;
+                }
                 let result = source.jitter.insert(sequence, data);
                 source.distance = distance;
                 source.source_state = source_state;
-                Some(result)
+                Ok(Some(result))
             }
             PendingPacket::End { sequence } => {
                 source.jitter.mark_end(sequence);
-                None
+                Ok(None)
             }
         }
     }
