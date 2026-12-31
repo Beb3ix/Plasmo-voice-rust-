@@ -4,7 +4,7 @@
 //! diagnostic panel. It does not start audio capture or the Plasmo network yet.
 
 use mod_api::client::widgets::{Button, Outcome, WidgetId, Widgets};
-use mod_api::host::prelude::PayloadsClientHost;
+use mod_api::prelude::PayloadsClientHost;
 use mod_api::{
     self, ClientHost, ClientTickPreEvent, ClientPacketEvent, Flow, GuiRenderPostEvent, Hooks, InputKeyEvent,
     KeyAction, MouseButtonPreEvent, PayloadId, RegistrationContext, Registrar,
