@@ -11,8 +11,8 @@ After the Minecraft connection has registered the `plasmo:voice/v2` custom-paylo
 3. Execute the returned actions in order:
    - `SendControlPayload(bytes)`: send those bytes through the existing Minecraft connection.
    - `OpenUdp { .. }`: create `UdpVoiceTransport::connect_with_fallback(runtime.session(), Some(minecraft_server_host))`. The fallback is used only if the server announced an unspecified address such as `0.0.0.0`.
-   - After socket creation succeeds, call `runtime.mark_udp_connected()`.
-   - `Configured`: the AES configuration is ready; the session becomes `Ready` when the UDP socket has also been marked connected.
+   - After socket creation succeeds, call `runtime.mark_udp_socket_open()`. The session is not Ready yet.
+   - `Configured`: the AES configuration is ready. The session becomes `Ready` only after the socket is open, a valid server Ping has arrived, and ConfigPacket has been accepted.
    - `ControlEvent`: source metadata is already applied by `VoiceRuntime`; the host may additionally update player, activation and source-line UI models.
 
 Create and resolve the socket on a network worker, not on the render/game thread.
@@ -20,8 +20,8 @@ Create and resolve the socket on a network worker, not on the render/game thread
 ## 2. Poll UDP and route received audio
 
 - Call `UdpVoiceTransport::tick(runtime.session(), now_ms)` periodically (about once per second) while the transport is connecting. It sends the initial Plasmo Voice Ping probe.
-- Poll `try_recv(runtime.session(), now_ms)` frequently from the network worker. Ping packets are handled internally; returned audio datagrams are authenticated and decrypted by the session.
-- Pass each returned datagram to `runtime.push_udp_datagram(&datagram, now_ms)`.
+- Poll `try_recv(runtime.session(), now_ms)` frequently from the network worker. On the first `UdpEvent::Connected`, call `runtime.mark_udp_connected()`. Later Ping packets return `UdpEvent::KeepAlive`; returned `UdpEvent::Packet(datagram)` values are authenticated and decrypted by the session.
+- Pass each `UdpEvent::Packet(datagram)` to `runtime.push_udp_datagram(&datagram, now_ms)`.
 - When the result is `BufferedUntilSourceInfo` or source-state metadata changes, call `runtime.take_source_info_request_payloads(now_ms)` and send each returned payload over the Minecraft custom-payload channel.
 - If `UdpHealth::TimedOut` is returned, drop the transport and apply the host's reconnect policy. The portable crate does not reconnect by itself.
 
