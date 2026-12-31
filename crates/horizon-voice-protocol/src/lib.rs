@@ -20,7 +20,7 @@ pub enum PacketKind {
     SelfAudioInfo = 4,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Header {
     pub kind: PacketKind,
     /// UUID bytes in Java UUID wire order (most-significant long, then least-significant long).
@@ -28,13 +28,13 @@ pub struct Header {
     pub timestamp_ms: i64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct AudioFrame {
     pub sequence: i64,
     pub data: Vec<u8>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum VoicePacket {
     Ping {
         time_ms: i64,
@@ -58,6 +58,45 @@ pub enum VoicePacket {
         source_state: u8,
         distance: i16,
     },
+}
+
+impl fmt::Debug for Header {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Header")
+            .field("kind", &self.kind)
+            .field("secret", &"[REDACTED]")
+            .field("timestamp_ms", &self.timestamp_ms)
+            .finish()
+    }
+}
+
+impl fmt::Debug for AudioFrame {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AudioFrame")
+            .field("sequence", &self.sequence)
+            .field("data_len", &self.data.len())
+            .field("data", &"[REDACTED]")
+            .finish()
+    }
+}
+
+impl fmt::Debug for VoicePacket {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Ping { time_ms, server } => f.debug_struct("Ping")
+                .field("time_ms", time_ms).field("server", server).finish(),
+            Self::SelfAudioInfo { source_id, sequence, data, distance } => f.debug_struct("SelfAudioInfo")
+                .field("source_id", source_id).field("sequence", sequence)
+                .field("data_len", &data.as_ref().map(Vec::len))
+                .field("distance", distance).finish(),
+            Self::PlayerAudio { frame, activation_id, distance, stereo } => f.debug_struct("PlayerAudio")
+                .field("frame", frame).field("activation_id", activation_id)
+                .field("distance", distance).field("stereo", stereo).finish(),
+            Self::SourceAudio { frame, source_id, source_state, distance } => f.debug_struct("SourceAudio")
+                .field("frame", frame).field("source_id", source_id)
+                .field("source_state", source_state).field("distance", distance).finish(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -366,6 +405,24 @@ mod tests {
 
     fn secret() -> [u8; 16] {
         [0x11; 16]
+    }
+
+    #[test]
+    fn debug_output_redacts_connection_secret_and_audio_bytes() {
+        let packet = Datagram {
+            header: Header { kind: PacketKind::PlayerAudio, secret: secret(), timestamp_ms: 1 },
+            packet: VoicePacket::PlayerAudio {
+                frame: AudioFrame { sequence: 2, data: vec![0xde, 0xad, 0xbe, 0xef] },
+                activation_id: [0x22; 16],
+                distance: 16,
+                stereo: false,
+            },
+        };
+        let debug = format!("{packet:?}");
+        assert!(debug.contains("[REDACTED]"));
+        assert!(!debug.contains("2222222222222222"));
+        assert!(!debug.contains("dead"));
+        assert!(!debug.contains("1111111111111111"));
     }
 
     #[test]
