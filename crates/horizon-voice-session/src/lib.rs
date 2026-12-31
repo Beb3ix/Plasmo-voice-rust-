@@ -59,6 +59,7 @@ pub enum SessionError {
     NotConnected,
     NotReady,
     UdpEndpointNotAnnounced,
+    UdpSocketNotOpen,
 }
 
 impl std::fmt::Display for SessionError {
@@ -70,6 +71,7 @@ impl std::fmt::Display for SessionError {
             Self::NotConnected => f.write_str("voice session has not started"),
             Self::NotReady => f.write_str("voice session is not ready for UDP audio"),
             Self::UdpEndpointNotAnnounced => f.write_str("server has not announced a UDP endpoint"),
+            Self::UdpSocketNotOpen => f.write_str("UDP socket has not been opened"),
         }
     }
 }
@@ -109,6 +111,7 @@ pub struct VoiceSession {
     state: VoiceSessionState,
     handshake: VoiceHandshake,
     endpoint: Option<UdpEndpoint>,
+    udp_socket_open: bool,
     udp_ready: bool,
     config: Option<NegotiatedVoiceConfig>,
 }
@@ -124,6 +127,7 @@ impl std::fmt::Debug for VoiceSession {
         f.debug_struct("VoiceSession")
             .field("state", &self.state)
             .field("has_udp_endpoint", &self.endpoint.is_some())
+            .field("udp_socket_open", &self.udp_socket_open)
             .field("udp_ready", &self.udp_ready)
             .field("has_config", &self.config.is_some())
             .field("handshake", &self.handshake)
@@ -137,6 +141,7 @@ impl VoiceSession {
             state: VoiceSessionState::Disconnected,
             handshake: VoiceHandshake::default(),
             endpoint: None,
+            udp_socket_open: false,
             udp_ready: false,
             config: None,
         }
@@ -197,6 +202,7 @@ impl VoiceSession {
                     port,
                     secret,
                 });
+                self.udp_socket_open = false;
                 self.udp_ready = false;
                 self.refresh_state();
                 actions.push(SessionAction::OpenUdp { host, port, secret });
@@ -211,11 +217,25 @@ impl VoiceSession {
         Ok(actions)
     }
 
-    /// Notify the state machine that the host successfully opened the
-    /// announced UDP endpoint. Calling this before ConnectionPacket is invalid.
+    /// Notify the state machine that the host opened the announced UDP socket.
+    /// This is not yet a completed Plasmo Voice connection; the server Ping
+    /// handshake must also succeed before mark_udp_connected() is called.
+    pub fn mark_udp_socket_open(&mut self) -> Result<(), SessionError> {
+        if self.endpoint.is_none() {
+            return Err(SessionError::UdpEndpointNotAnnounced);
+        }
+        self.udp_socket_open = true;
+        self.refresh_state();
+        Ok(())
+    }
+
+    /// Notify the state machine that a valid server Ping was received.
     pub fn mark_udp_connected(&mut self) -> Result<(), SessionError> {
         if self.endpoint.is_none() {
             return Err(SessionError::UdpEndpointNotAnnounced);
+        }
+        if !self.udp_socket_open {
+            return Err(SessionError::UdpSocketNotOpen);
         }
         self.udp_ready = true;
         self.refresh_state();
@@ -227,6 +247,7 @@ impl VoiceSession {
         if self.state == VoiceSessionState::Disconnected {
             return;
         }
+        self.udp_socket_open = false;
         self.udp_ready = false;
         self.refresh_state();
     }
@@ -292,6 +313,7 @@ impl VoiceSession {
     fn reset(&mut self) {
         self.handshake.reset();
         self.endpoint = None;
+        self.udp_socket_open = false;
         self.udp_ready = false;
         self.config = None;
     }
@@ -300,7 +322,7 @@ impl VoiceSession {
         if self.state == VoiceSessionState::Disconnected {
             return;
         }
-        self.state = if self.config.is_some() && self.endpoint.is_some() && self.udp_ready {
+        self.state = if self.config.is_some() && self.endpoint.is_some() && self.udp_socket_open && self.udp_ready {
             VoiceSessionState::Ready
         } else if self.config.is_some() {
             VoiceSessionState::AwaitingUdp
@@ -363,6 +385,12 @@ mod tests {
                 secret: [0x5a; 16],
             }]
         );
+        assert_eq!(session.state(), VoiceSessionState::AwaitingConfig);
+        assert!(matches!(
+            session.mark_udp_connected(),
+            Err(SessionError::UdpSocketNotOpen)
+        ));
+        session.mark_udp_socket_open().unwrap();
         assert_eq!(session.state(), VoiceSessionState::AwaitingConfig);
         session.mark_udp_connected().unwrap();
         assert_eq!(session.state(), VoiceSessionState::AwaitingConfig);
