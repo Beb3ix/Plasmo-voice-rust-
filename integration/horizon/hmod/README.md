@@ -34,6 +34,8 @@ The output is `target/horizon-mod/plasmo_voice.hmod`. Install it only into a dis
 - It draws a visible Voice badge; a primary pointer press inside its bounds opens the panel and is consumed so it does not hit the game.
 - F8 remains as a desktop diagnostic fallback.
 - The panel uses Horizon's documented widget layer and mouse press/release hooks. It explicitly reports microphone capture as unavailable instead of presenting a nonfunctional test toggle; the published SDK has no capture backend.
+- `Hooks::register` declares `plasmo:voice/v2` as a vanilla-compatible raw play channel. The mod has not yet added a client payload handler or control-packet handshake.
+- The read-only `client_packet` hook counts incoming `plasmo:voice/v2` packets without retaining or decoding their bytes.
 - The pointer path is implemented against Horizon's public API. Whether Voxel's iOS build translates touchscreen taps into the same pointer events still requires testing on the actual device.
 - The mod opens the Horizon UDP socket only for an active server connection and drains its non-blocking receive queue on client ticks; the panel reports the number of received datagrams. It does not yet send Plasmo probes, validate datagram secrets, or run the Plasmo UDP handshake.
 - No audio capture or Plasmo control-channel connection is started by this prototype yet.
