@@ -345,6 +345,19 @@ impl Datagram {
             packet,
         })
     }
+
+    /// Decode a server-to-client UDP packet using the upstream packet direction.
+    /// PlayerAudio is client-to-server and must never be accepted from the server.
+    pub fn decode_clientbound(
+        input: &[u8],
+        expected_secret: &[u8; 16],
+    ) -> Result<Self, DecodeError> {
+        let packet = Self::decode(input, expected_secret)?;
+        if matches!(&packet.packet, VoicePacket::PlayerAudio { .. }) {
+            return Err(DecodeError::WrongDirection(PacketKind::PlayerAudio));
+        }
+        Ok(packet)
+    }
 }
 
 #[cfg(test)]
@@ -418,6 +431,28 @@ mod tests {
         let bytes = packet.encode().unwrap();
         assert_eq!(&bytes[..5], &[0x4e, 0x90, 0x04, 0xe9, 0x02]);
         assert_eq!(Datagram::decode(&bytes, &secret()).unwrap(), packet);
+    }
+
+    #[test]
+    fn clientbound_decoder_rejects_serverbound_player_audio() {
+        let packet = Datagram {
+            header: Header {
+                kind: PacketKind::PlayerAudio,
+                secret: secret(),
+                timestamp_ms: 1,
+            },
+            packet: VoicePacket::PlayerAudio {
+                frame: AudioFrame { sequence: 1, data: vec![1] },
+                activation_id: [0; 16],
+                distance: 1,
+                stereo: false,
+            },
+        };
+        let bytes = packet.encode().unwrap();
+        assert_eq!(
+            Datagram::decode_clientbound(&bytes, &secret()),
+            Err(DecodeError::WrongDirection(PacketKind::PlayerAudio))
+        );
     }
 
     #[test]
