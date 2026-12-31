@@ -4,11 +4,11 @@
 //! diagnostic panel. It does not start audio capture or the Plasmo network yet.
 
 use mod_api::client::widgets::{Button, Outcome, WidgetId, Widgets};
+use mod_api::prelude::PayloadsClientHost;
 use mod_api::{
     self, ClientHost, ClientTickPreEvent, ClientPacketEvent, Flow, GuiRenderPostEvent, Hooks, InputKeyEvent,
-    KeyAction, MouseButtonPreEvent, PayloadId, PayloadsClientHost, RegistrationContext,
-    Registrar, ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
-    ScreenRenderPostEvent, Text,
+    KeyAction, MouseButtonPreEvent, PayloadId, RegistrationContext, Registrar,
+    ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent, ScreenRenderPostEvent, Text,
 };
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -131,8 +131,8 @@ impl Hooks for PlasmoVoiceMod {
             host.mod_screen_close(PANEL_ID);
         }
 
-        // Do not allocate a voice socket in menus or local singleplayer. The host
-        // reports Some(ConnectionType) only while a server connection is active.
+        // Do not allocate a voice socket in menus or before the server finishes
+        // payload configuration. The host reports None in those states.
         if host.server_connection_type().is_none() {
             let _ = self.udp_socket.lock().unwrap().take();
             *self.udp_error.lock().unwrap() = None;
