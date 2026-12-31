@@ -1305,7 +1305,8 @@ impl Game<'_> {
                             // this control-channel session.
                             remote.voice_udp_worker.take();
                             remote.voice_udp.take();
-                            remote.voice_aes_key = None;
+                            // Keep a config key already received for this handshake;
+                            // start_voice_udp_worker joins it with the newly announced socket.
                             remote.voice_secret = Some(secret);
 
                             let Some(port) = u16::try_from(port).ok().filter(|port| *port != 0) else {
@@ -1353,6 +1354,8 @@ impl Game<'_> {
                             remote.voice_aes_key = None;
                             remote.voice_secret = None;
                             remote.voice_active_activation = None;
+                            remote.voice_active_distance = 0;
+                            remote.voice_active_stereo = false;
                             remote.voice_tx_sequence = 0;
                             #[cfg(feature = "audio")]
                             {
