@@ -11,9 +11,11 @@ This repository extracts the protocol and audio crates from the Horizon iOS inte
 - [x] RSA-2048 PlayerInfo key exchange and ConfigPacket AES-key negotiation
 - [x] Opus frame encoding/decoding and bounded jitter buffering
 - [x] Protocol and audio unit tests
-- [x] Initial control-channel lifecycle and UDP session state machine
-- [x] Connected non-blocking UDP socket adapter for server-announced endpoints
-- [ ] Full player/source metadata model, ping/keepalive and production session management
+- [x] Control-channel lifecycle, RSA handshake and UDP session state machine
+- [x] Connected non-blocking UDP socket with Plasmo ping probe/reply and 7 s / 30 s keep-alive thresholds
+- [x] Per-source Opus/PCM receive routing, bounded pending-source queue and source-end handling
+- [x] Unified portable runtime facade joining control events to per-source audio playout
+- [ ] Horizon game-loop, spatial mixer and platform audio-device integration
 - [ ] Microphone capture and speaker playback on iOS
 - [ ] Push-to-talk, mute/deafen and user-facing settings
 - [ ] End-to-end interoperability test against an unmodified Paper + Plasmo Voice server
@@ -26,7 +28,8 @@ This repository extracts the protocol and audio crates from the Horizon iOS inte
 - `crates/horizon-voice-protocol` — Plasmo Voice UDP packet structures, serialization and crypto primitives.
 - `crates/horizon-voice-audio` — Opus framing, encoder/decoder wrappers and jitter buffer.
 - `crates/horizon-voice-session` — transport-independent control-channel state machine, UDP lifecycle actions and encrypted datagram helpers.
-- `crates/horizon-voice-udp` — non-blocking connected UDP socket, encrypted PlayerAudio send path and authenticated/decrypted receive path.
+- `crates/horizon-voice-udp` — non-blocking connected UDP socket, ping handshake/keep-alive, encrypted PlayerAudio send path and authenticated/decrypted receive path.
+- `crates/horizon-voice-runtime` — unified session facade and per-source Opus/PCM receive router with jitter buffering, PLC, metadata lifecycle and bounded pre-metadata buffering.
 - `docs/` — protocol, platform and integration notes.
 
 ## Requirements
@@ -45,7 +48,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 The target is the original Plasmo Voice 2.2.x server protocol on Paper. No server-side Horizon plugin or protocol modification is intended.
 
-The UDP crate now owns the portable socket mechanics, but the host still owns polling cadence, reconnect policy, ping/keepalive scheduling, microphone permission, audio session, device capture/playback and the in-game Voice panel. These are not yet wired into Horizon.
+The portable runtime now joins control negotiation, UDP ping/keep-alive and per-source receive playout. The host still executes control-channel and UDP actions, polls the socket, schedules 20 ms playout, resolves world positions, spatializes/mixes PCM, handles reconnect policy and owns microphone permission, audio session, device capture and the in-game Voice panel. The Horizon integration snapshot under `integration/horizon/` is reference-only and is not compiled by this workspace.
 
 ## License
 
