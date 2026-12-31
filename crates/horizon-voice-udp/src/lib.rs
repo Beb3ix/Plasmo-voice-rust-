@@ -237,6 +237,54 @@ mod tests {
     }
 
     #[test]
+    fn ping_probe_and_echo_establish_keepalive_before_config_arrives() {
+        use std::net::UdpSocket;
+        use std::time::Duration;
+
+        let server = UdpSocket::bind("127.0.0.1:0").unwrap();
+        server.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let address = server.local_addr().unwrap();
+        let secret = [0x5a; 16];
+
+        let mut session = VoiceSession::new();
+        session.begin();
+        let mut connection = vec![1];
+        connection.extend_from_slice(&secret);
+        let host = "127.0.0.1";
+        connection.extend_from_slice(&(host.len() as u16).to_be_bytes());
+        connection.extend_from_slice(host.as_bytes());
+        connection.extend_from_slice(&(address.port() as u32).to_be_bytes());
+        session.handle_control_payload(&connection, "26.3", "2.2.1").unwrap();
+
+        let mut transport = UdpVoiceTransport::connect(&session).unwrap();
+        session.mark_udp_connected().unwrap();
+        assert_eq!(transport.tick(&session, 1_000).unwrap(), UdpHealth::Connecting);
+
+        let mut buffer = [0u8; 4096];
+        let (length, client_addr) = server.recv_from(&mut buffer).unwrap();
+        let probe = Datagram::decode(&buffer[..length], &secret).unwrap();
+        assert!(matches!(
+            probe.packet,
+            VoicePacket::Ping { server: Some((_, port)), .. } if port == address.port()
+        ));
+
+        let response = Datagram {
+            header: Header { kind: PacketKind::Ping, secret, timestamp_ms: 1_001 },
+            packet: VoicePacket::Ping { time_ms: 1_001, server: None },
+        }.encode().unwrap();
+        server.send_to(&response, client_addr).unwrap();
+
+        assert_eq!(transport.try_recv(&session, 1_001).unwrap(), None);
+        assert_eq!(transport.health(1_001), UdpHealth::Connected);
+
+        let (length, _) = server.recv_from(&mut buffer).unwrap();
+        let reply = Datagram::decode(&buffer[..length], &secret).unwrap();
+        assert!(matches!(reply.packet, VoicePacket::Ping { server: None, .. }));
+        assert_eq!(transport.tick(&session, 8_002).unwrap(), UdpHealth::Degraded);
+        assert_eq!(transport.tick(&session, 31_002).unwrap(), UdpHealth::TimedOut);
+    }
+
+    #[test]
     fn announced_any_address_requires_minecraft_host_fallback() {
         let mut session = VoiceSession::new();
         session.begin();
