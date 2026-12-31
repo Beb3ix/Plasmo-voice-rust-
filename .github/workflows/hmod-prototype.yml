@@ -41,6 +41,10 @@ jobs:
           if not re.search(r"(?m)^udp_socket\s*=", content):
               content = content.rstrip() + "\nudp_socket = true\n"
           manifest.write_text(content)
+          cargo_manifest = Path("plasmo_voice/Cargo.toml")
+          cargo_content = cargo_manifest.read_text()
+          if "[workspace]" not in cargo_content:
+              cargo_manifest.write_text(cargo_content.rstrip() + "\n\n[workspace]\n")
           PY
         working-directory: ${{ github.workspace }}/integration/horizon/hmod
 
