@@ -1,0 +1,58 @@
+# Host integration contract
+
+This workspace contains the portable protocol, session, UDP and audio-runtime pieces. A game client such as Horizon supplies the host services around them.
+
+## 1. Start the voice session
+
+After the Minecraft connection has registered the `plasmo:voice/v2` custom-payload channel:
+
+1. Create `VoiceRuntime` and call `begin()`.
+2. Forward each serverbound custom-payload body to `handle_control_payload(payload, minecraft_version, mod_version, now_ms)`.
+3. Execute the returned actions in order:
+   - `SendControlPayload(bytes)`: send those bytes through the existing Minecraft connection.
+   - `OpenUdp { .. }`: create `UdpVoiceTransport::connect_with_fallback(runtime.session(), Some(minecraft_server_host))`. The fallback is used only if the server announced an unspecified address such as `0.0.0.0`.
+   - After socket creation succeeds, call `runtime.mark_udp_connected()`.
+   - `Configured`: the AES configuration is ready; the session becomes `Ready` when the UDP socket has also been marked connected.
+   - `ControlEvent`: source metadata is already applied by `VoiceRuntime`; the host may additionally update player, activation and source-line UI models.
+
+Create and resolve the socket on a network worker, not on the render/game thread.
+
+## 2. Poll UDP and route received audio
+
+- Call `UdpVoiceTransport::tick(runtime.session(), now_ms)` periodically (about once per second) while the transport is connecting. It sends the initial Plasmo Voice Ping probe.
+- Poll `try_recv(runtime.session(), now_ms)` frequently from the network worker. Ping packets are handled internally; returned audio datagrams are authenticated and decrypted by the session.
+- Pass each returned datagram to `runtime.push_udp_datagram(&datagram, now_ms)`.
+- When the result is `BufferedUntilSourceInfo` or source-state metadata changes, call `runtime.take_source_info_request_payloads(now_ms)` and send each returned payload over the Minecraft custom-payload channel.
+- If `UdpHealth::TimedOut` is returned, drop the transport and apply the host's reconnect policy. The portable crate does not reconnect by itself.
+
+## 3. Schedule playout
+
+Every 20 ms, collect the active source IDs and call `runtime.next_playout(&source_id)` for each:
+
+- `Frame(frame)`: pass interleaved 48 kHz f32 PCM to the host mixer. `channels`, `distance` and `source_state` accompany the PCM; the host supplies world positions, attenuation, panning and per-player volume.
+- `Ended { source_id }`: stop that source's output channel.
+- `None`: the jitter buffer is waiting for its prebuffer or for a later sequence to prove packet loss.
+
+The router maintains independent decoders and jitter buffers. It does not own an output device or spatial mixer.
+
+## 4. Transmit microphone audio
+
+The platform audio backend must obtain permission and capture PCM. Feed f32 PCM chunks to `VoiceCapturePipeline::process_and_send` from a bounded worker, not directly from a real-time audio callback. Provide the selected activation UUID, activation distance and current timestamp.
+
+When capture stops:
+
+1. Send `capture.end_payload(activation_id, distance)` over the Minecraft control channel if it returns a payload.
+2. Send `runtime.session().player_state_payload(voice_disabled, microphone_muted)` as appropriate.
+3. Stop the device capture stream immediately on mute, disconnect, interruption or permission revocation.
+
+`VoiceCapturePipeline` performs resampling, 20 ms framing, Opus encoding, sequence assignment and encrypted UDP transmission. It does not open the microphone device.
+
+## Not implemented by this workspace
+
+- Horizon packet-event and socket API adapter.
+- iOS microphone permission flow and physical-device capture backend.
+- Output device, spatial mixer, listener position and world/entity position resolution.
+- Push-to-talk, voice activity detection, mute/deafen UI, per-player volume and route changes.
+- Automatic reconnect/resynchronization and real Paper-server interoperability test.
+
+Do not treat passing Rust tests as proof of end-to-end Plasmo Voice compatibility. The acceptance test remains a real Paper server running the target Plasmo Voice 2.2.x plugin, with a reference client speaking and listening in both directions.
