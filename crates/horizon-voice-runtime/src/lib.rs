@@ -4,7 +4,7 @@
 //! SourceInfo control packets. Call next_playout() once per 20 ms audio slot
 //! for each active source; the host remains responsible for spatial mixing.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use horizon_voice_audio::{
     AudioError, InsertResult, JitterBuffer, PlayoutFrame, VoiceCaptureEncoder, VoiceDecoder, FRAME_SAMPLES,
@@ -188,6 +188,8 @@ pub struct VoiceAudioRouter {
     refresh_requests: BTreeSet<[u8; 16]>,
     last_source_info_request_ms: HashMap<[u8; 16], i64>,
     self_sources: HashMap<[u8; 16], SelfSourceStatus>,
+    muted_sources: HashSet<[u8; 16]>,
+    deafened: bool,
 }
 impl VoiceAudioRouter {
     pub fn new() -> Self { Self::default() }
@@ -223,6 +225,59 @@ impl VoiceAudioRouter {
     pub fn contains_source(&self, source_id: &[u8; 16]) -> bool { self.sources.contains_key(source_id) }
     pub fn self_source_status(&self, source_id: &[u8; 16]) -> Option<SelfSourceStatus> {
         self.self_sources.get(source_id).copied()
+    }
+
+    pub fn is_deafened(&self) -> bool { self.deafened }
+    pub fn is_source_muted(&self, source_id: &[u8; 16]) -> bool {
+        self.deafened || self.muted_sources.contains(source_id)
+    }
+
+    /// Mute one source locally and flush queued audio immediately.
+    pub fn set_source_muted(
+        &mut self,
+        source_id: &[u8; 16],
+        muted: bool,
+    ) -> Result<(), RouterError> {
+        let source = self.sources.get_mut(source_id)
+            .ok_or(RouterError::UnknownSource(*source_id))?;
+        if muted {
+            source.jitter.reset();
+            source.decoder = Decoder::new(&source.info)?;
+            self.muted_sources.insert(*source_id);
+        } else {
+            self.muted_sources.remove(source_id);
+        }
+        Ok(())
+    }
+
+    /// Mute or unmute every source owned by one player.
+    pub fn set_player_muted(
+        &mut self,
+        player_id: &[u8; 16],
+        muted: bool,
+    ) -> Result<(), RouterError> {
+        let ids = self.sources.iter().filter_map(|(id, source)| {
+            let owner = match &source.info.extra {
+                VoiceSourceExtra::Player(player) => Some(player.uuid),
+                VoiceSourceExtra::Direct { sender: Some(profile), .. } => Some(profile.uuid),
+                _ => None,
+            };
+            (owner == Some(*player_id)).then_some(*id)
+        }).copied().collect::<Vec<_>>();
+        for id in ids { self.set_source_muted(&id, muted)?; }
+        Ok(())
+    }
+
+    /// Deafen all remote sources. Un-deafening starts each source with a fresh jitter prebuffer.
+    pub fn set_deafened(&mut self, deafened: bool) -> Result<(), RouterError> {
+        if deafened && !self.deafened {
+            for source in self.sources.values_mut() {
+                source.jitter.reset();
+                source.decoder = Decoder::new(&source.info)?;
+            }
+        }
+        self.deafened = deafened;
+        Ok(())
     }
     pub fn source_ids(&self) -> impl Iterator<Item = &[u8; 16]> { self.sources.keys() }
 
@@ -303,6 +358,9 @@ impl VoiceAudioRouter {
         self.expire_pending(now_ms);
         match &datagram.packet {
             VoicePacket::SourceAudio { frame, source_id, source_state, distance } => {
+                if self.is_source_muted(source_id) {
+                    return Ok(RouteResult::Ignored);
+                }
                 let pending = PendingPacket::Audio {
                     sequence: frame.sequence,
                     data: frame.data.clone(),
@@ -389,6 +447,12 @@ impl VoiceAudioRouter {
         &mut self,
         source_id: &[u8; 16],
     ) -> Result<Option<VoicePlayout>, RouterError> {
+        if self.deafened || self.muted_sources.contains(source_id) {
+            if !self.sources.contains_key(source_id) {
+                return Err(RouterError::UnknownSource(*source_id));
+            }
+            return Ok(None);
+        }
         let source = self.sources.get_mut(source_id)
             .ok_or(RouterError::UnknownSource(*source_id))?;
         match source.jitter.pop_next() {
@@ -428,6 +492,7 @@ impl VoiceAudioRouter {
         self.refresh_requests.remove(source_id);
         self.last_source_info_request_ms.remove(source_id);
         self.self_sources.remove(source_id);
+        self.muted_sources.remove(source_id);
     }
 
     pub fn remove_player(&mut self, player_id: &[u8; 16]) {
@@ -481,6 +546,8 @@ impl VoiceAudioRouter {
         self.refresh_requests.clear();
         self.last_source_info_request_ms.clear();
         self.self_sources.clear();
+        self.muted_sources.clear();
+        self.deafened = false;
     }
 
     fn expire_pending(&mut self, now_ms: i64) {
@@ -693,6 +760,29 @@ impl VoiceRuntime {
     pub fn mark_udp_disconnected(&mut self) -> Result<(), VoiceRuntimeError> {
         self.session.mark_udp_disconnected();
         self.audio.reset_streams()?;
+        Ok(())
+    }
+
+    pub fn set_source_muted(
+        &mut self,
+        source_id: &[u8; 16],
+        muted: bool,
+    ) -> Result<(), VoiceRuntimeError> {
+        self.audio.set_source_muted(source_id, muted)?;
+        Ok(())
+    }
+
+    pub fn set_player_muted(
+        &mut self,
+        player_id: &[u8; 16],
+        muted: bool,
+    ) -> Result<(), VoiceRuntimeError> {
+        self.audio.set_player_muted(player_id, muted)?;
+        Ok(())
+    }
+
+    pub fn set_deafened(&mut self, deafened: bool) -> Result<(), VoiceRuntimeError> {
+        self.audio.set_deafened(deafened)?;
         Ok(())
     }
 
@@ -954,6 +1044,30 @@ mod tests {
             router.next_playout(&source_id).unwrap(),
             Some(VoicePlayout::Ended { source_id })
         );
+    }
+
+    #[test]
+    fn per_player_mute_and_global_deafen_flush_remote_audio() {
+        let mut router = VoiceAudioRouter::new();
+        let player_id = [0x71; 16];
+        let source_id = [0x72; 16];
+        router.register_source(source_info(source_id, false, player_id), 0).unwrap();
+        router.set_player_muted(&player_id, true).unwrap();
+        assert!(router.is_source_muted(&source_id));
+        assert_eq!(
+            router.push_datagram(&source_packet(source_id, 1, opus_frame()), 1).unwrap(),
+            RouteResult::Ignored
+        );
+        assert_eq!(router.next_playout(&source_id).unwrap(), None);
+        router.set_player_muted(&player_id, false).unwrap();
+        router.set_deafened(true).unwrap();
+        assert!(router.is_deafened());
+        assert_eq!(
+            router.push_datagram(&source_packet(source_id, 2, opus_frame()), 2).unwrap(),
+            RouteResult::Ignored
+        );
+        router.set_deafened(false).unwrap();
+        assert!(!router.is_deafened());
     }
 
     #[test]
