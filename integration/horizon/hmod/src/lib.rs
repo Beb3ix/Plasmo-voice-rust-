@@ -6,7 +6,7 @@
 use mod_api::client::widgets::{Button, Outcome, WidgetId, Widgets};
 use mod_api::{
     self, ClientHost, ClientTickPreEvent, Flow, GuiRenderPostEvent, Hooks, InputKeyEvent,
-    KeyAction, ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
+    KeyAction, MouseButtonPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
     ScreenRenderPostEvent, Text,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -72,11 +72,33 @@ impl Hooks for PlasmoVoiceMod {
         event.batch.fill([x, y, 104.0, 24.0], 0xD91A2030);
         event.batch.fill([x, y, 3.0, 24.0], 0xFF65D7A0);
         event.batch.text("VOICE", [x + 12.0, y + 5.0], 0xFFFFFFFF, true);
-        event.batch.text("F8", [x + 70.0, y + 6.0], 0xFFB8C4D8, false);
+        event.batch.text("TAP", [x + 70.0, y + 6.0], 0xFFB8C4D8, false);
     }
 
-    /// Desktop diagnostic opener. Mobile will use the same panel from a HUD
-    /// pointer/touch hit-test once the host input hook is wired.
+    /// Open the panel when the HUD badge is tapped/clicked. Horizon reports
+    /// pointer presses through this hook; touch-to-pointer translation is
+    /// validated separately on the target iOS build.
+    fn mouse_button_pre(
+        &self,
+        host: &mut dyn ClientHost,
+        event: &mut MouseButtonPreEvent,
+    ) -> Flow {
+        if !event.pressed || event.button != 0 || !host.playing() {
+            return Flow::Continue;
+        }
+
+        let [x, y] = host.cursor();
+        let [width, _height] = host.window_size();
+        let left = (width - 112.0).max(8.0);
+        if (left..=left + 104.0).contains(&x) && (12.0..=36.0).contains(&y) {
+            *self.panel.lock().unwrap() = None;
+            host.mod_screen_open(PANEL_ID);
+            return Flow::Cancel;
+        }
+        Flow::Continue
+    }
+
+    /// Desktop keyboard fallback for the same panel.
     fn input_key(&self, host: &mut dyn ClientHost, event: &mut InputKeyEvent<'_>) {
         if event.action == KeyAction::Press && event.key == "key.keyboard.f8" && host.playing() {
             *self.panel.lock().unwrap() = None;
