@@ -17,9 +17,10 @@ This repository extracts the protocol and audio crates from the Horizon iOS inte
 - [x] Portable PCM-to-Opus capture pipeline with encrypted UDP PlayerAudio transmission and TCP PlayerAudioEnd payload
 - [x] Unified portable runtime facade joining control events to per-source audio playout
 - [x] Per-source/per-player mute and global deafen state with immediate queue flushing
+- [x] Portable microphone transmit gate for voice-disable, mute and push-to-talk state
 - [ ] Horizon game-loop, spatial mixer and platform audio-device integration
 - [ ] Physical microphone capture and speaker playback on iOS
-- [ ] Push-to-talk, voice activity detection and user-facing settings UI
+- [ ] Voice activity detection and user-facing settings UI
 - [ ] End-to-end interoperability test against an unmodified Paper + Plasmo Voice server
 - [ ] Horizon `.hmod` packaging
 
