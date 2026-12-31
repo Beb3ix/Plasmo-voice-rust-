@@ -855,6 +855,19 @@ mod tests {
     }
 
     #[test]
+    fn udp_disconnect_flushes_audio_but_preserves_source_metadata() {
+        let mut router = VoiceAudioRouter::new();
+        let source_id = [0x87; 16];
+        router.register_source(source_info(source_id, false, [0x44; 16]), 0).unwrap();
+        for sequence in 1..=3 {
+            router.push_datagram(&source_packet(source_id, sequence, opus_frame()), sequence).unwrap();
+        }
+        router.reset_streams().unwrap();
+        assert_eq!(router.source_count(), 1);
+        assert_eq!(router.next_playout(&source_id).unwrap(), None);
+    }
+
+    #[test]
     fn player_disconnect_and_source_line_unregister_clean_up_streams() {
         let mut router = VoiceAudioRouter::new();
         let player = [0x77; 16];
