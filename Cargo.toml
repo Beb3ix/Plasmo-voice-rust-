@@ -5,6 +5,7 @@ members = [
     "crates/horizon-voice-session",
     "crates/horizon-voice-udp",
     "crates/horizon-voice-runtime",
+    "crates/plasmo-voice-sdk",
 ]
 resolver = "2"
 
