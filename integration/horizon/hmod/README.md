@@ -35,6 +35,7 @@ The output is `target/horizon-mod/plasmo_voice.hmod`. Install it only into a dis
 - F8 remains as a desktop diagnostic fallback.
 - The panel uses Horizon's documented widget layer and mouse press/release hooks. It explicitly reports microphone capture as unavailable instead of presenting a nonfunctional test toggle; the published SDK has no capture backend.
 - The pointer path is implemented against Horizon's public API. Whether Voxel's iOS build translates touchscreen taps into the same pointer events still requires testing on the actual device.
-- No audio capture, UDP handshake or Plasmo control-channel connection is started by this prototype yet.
+- The mod opens the Horizon UDP socket and drains its non-blocking receive queue on client ticks; the panel reports the number of received datagrams. It does not yet send Plasmo probes, validate datagram secrets, or run the Plasmo UDP handshake.
+- No audio capture or Plasmo control-channel connection is started by this prototype yet.
 
 The next integration step is to connect the portable Plasmo UDP runtime to Horizon's `UdpSocketRef`, then route decoded PCM into `AudioStreamRef`. Microphone capture needs a backend or another approved capture path. Do not claim Voxel compatibility until the generated package loads and the UI is tested on the actual Voxel 26.3 engine.
