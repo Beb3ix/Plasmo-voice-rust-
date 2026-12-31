@@ -19,7 +19,7 @@ pub enum VoiceSessionState {
 }
 
 /// Work the host must perform after handling a control-channel packet.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum SessionAction {
     /// Send these bytes on the Minecraft custom-payload channel
     /// `plasmo:voice/v2`.
@@ -34,6 +34,20 @@ pub enum SessionAction {
     Configured,
     /// A valid control packet that belongs to the host's player/source model.
     ControlEvent(ControlPacket),
+}
+
+impl std::fmt::Debug for SessionAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SendControlPayload(bytes) => f.debug_tuple("SendControlPayload")
+                .field(&format_args!("{} bytes", bytes.len())).finish(),
+            Self::OpenUdp { host, port, .. } => f.debug_struct("OpenUdp")
+                .field("host", host).field("port", port)
+                .field("secret", &"[REDACTED]").finish(),
+            Self::Configured => f.write_str("Configured"),
+            Self::ControlEvent(packet) => f.debug_tuple("ControlEvent").field(packet).finish(),
+        }
+    }
 }
 
 /// Errors from control-session processing.
