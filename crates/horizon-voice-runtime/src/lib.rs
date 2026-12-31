@@ -620,6 +620,11 @@ impl VoiceRuntime {
         Ok(actions)
     }
 
+    pub fn mark_udp_socket_open(&mut self) -> Result<(), VoiceRuntimeError> {
+        self.session.mark_udp_socket_open()?;
+        Ok(())
+    }
+
     pub fn mark_udp_connected(&mut self) -> Result<(), VoiceRuntimeError> {
         self.session.mark_udp_connected()?;
         Ok(())
