@@ -2,6 +2,10 @@ name: HMOD prototype
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - 'integration/horizon/hmod/**'
+      - '.github/workflows/hmod-prototype.yml'
 
 permissions:
   contents: read
