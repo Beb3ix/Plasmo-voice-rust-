@@ -1,0 +1,187 @@
+//! Launcher-independent public API for embedding the native Plasmo Voice client.
+//!
+//! Horizon, Voxel and other launchers should depend on this crate rather than
+//! implementing or copying the protocol. Platform-specific code supplies the
+//! Minecraft connection, audio devices, input handling and UI rendering.
+
+pub use horizon_voice_audio as audio;
+pub use horizon_voice_protocol as protocol;
+pub use horizon_voice_runtime as runtime;
+pub use horizon_voice_session as session;
+pub use horizon_voice_udp as udp;
+
+use std::collections::BTreeMap;
+
+/// Platform-neutral preferences. The host launcher is responsible for persistence.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VoiceSettings {
+    pub voice_enabled: bool,
+    pub microphone_muted: bool,
+    pub deafened: bool,
+    pub push_to_talk: bool,
+    pub activation_distance: u16,
+    /// Linear gain multiplier; 1.0 is unchanged. Valid range is 0.0..=2.0.
+    pub microphone_gain: f32,
+    /// Linear gain multiplier; 1.0 is unchanged. Valid range is 0.0..=2.0.
+    pub output_gain: f32,
+    /// Stable device identifiers supplied by the platform audio backend.
+    pub input_device_id: Option<String>,
+    pub output_device_id: Option<String>,
+    /// Keyboard shortcut used by desktop hosts. Mobile hosts may ignore it and
+    /// expose an on-screen hold-to-talk control instead.
+    pub push_to_talk_binding: Option<String>,
+}
+
+impl Default for VoiceSettings {
+    fn default() -> Self {
+        Self {
+            voice_enabled: true,
+            microphone_muted: false,
+            deafened: false,
+            push_to_talk: false,
+            activation_distance: 16,
+            microphone_gain: 1.0,
+            output_gain: 1.0,
+            input_device_id: None,
+            output_device_id: None,
+            push_to_talk_binding: None,
+        }
+    }
+}
+
+impl VoiceSettings {
+    /// Reject invalid values before a host persists or applies settings.
+    pub fn validate(&self) -> Result<(), SettingsError> {
+        if self.activation_distance == 0 {
+            return Err(SettingsError::ZeroActivationDistance);
+        }
+        if !self.microphone_gain.is_finite() || !(0.0..=2.0).contains(&self.microphone_gain) {
+            return Err(SettingsError::InvalidMicrophoneGain);
+        }
+        if !self.output_gain.is_finite() || !(0.0..=2.0).contains(&self.output_gain) {
+            return Err(SettingsError::InvalidOutputGain);
+        }
+        if self.push_to_talk && self.push_to_talk_binding.as_deref().is_none_or(str::is_empty) {
+            return Err(SettingsError::MissingPushToTalkBinding);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsError {
+    ZeroActivationDistance,
+    InvalidMicrophoneGain,
+    InvalidOutputGain,
+    MissingPushToTalkBinding,
+}
+
+impl std::fmt::Display for SettingsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let message = match self {
+            Self::ZeroActivationDistance => "activation distance must be greater than zero",
+            Self::InvalidMicrophoneGain => "microphone gain must be finite and between 0 and 2",
+            Self::InvalidOutputGain => "output gain must be finite and between 0 and 2",
+            Self::MissingPushToTalkBinding => "desktop push-to-talk requires a key binding",
+        };
+        f.write_str(message)
+    }
+}
+impl std::error::Error for SettingsError {}
+
+/// Connection state for launcher UI. It deliberately contains no toolkit types.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VoiceConnectionState {
+    #[default]
+    Unavailable,
+    Disconnected,
+    Connecting,
+    Connected,
+    Degraded,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct VoicePlayer {
+    pub id: [u8; 16],
+    pub display_name: String,
+    pub muted: bool,
+    /// Per-player output gain multiplier, valid range 0.0..=2.0.
+    pub volume: f32,
+}
+
+/// Data required to render the same Voice panel on desktop and mobile.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VoiceUiState {
+    pub connection: VoiceConnectionState,
+    pub settings: VoiceSettings,
+    pub players: Vec<VoicePlayer>,
+    pub available_input_devices: Vec<AudioDevice>,
+    pub available_output_devices: Vec<AudioDevice>,
+    pub last_error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AudioDevice {
+    pub id: String,
+    pub name: String,
+}
+
+/// Actions emitted by any UI implementation. The host applies them to
+/// VoiceRuntime, the audio backend and its own settings persistence.
+#[derive(Clone, Debug, PartialEq)]
+pub enum VoiceUiAction {
+    SetVoiceEnabled(bool),
+    SetMicrophoneMuted(bool),
+    SetDeafened(bool),
+    SetPushToTalk(bool),
+    SetActivationDistance(u16),
+    SetMicrophoneGain(f32),
+    SetOutputGain(f32),
+    SelectInputDevice(Option<String>),
+    SelectOutputDevice(Option<String>),
+    SetPushToTalkBinding(Option<String>),
+    SetPlayerMuted { player_id: [u8; 16], muted: bool },
+    SetPlayerVolume { player_id: [u8; 16], volume: f32 },
+    RequestDeviceRefresh,
+}
+
+/// Optional convenience index for hosts that want deterministic player ordering.
+pub fn players_by_id(players: &[VoicePlayer]) -> BTreeMap<[u8; 16], &VoicePlayer> {
+    players.iter().map(|player| (player.id, player)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_are_valid_for_desktop_and_mobile_hosts() {
+        assert!(VoiceSettings::default().validate().is_ok());
+    }
+
+    #[test]
+    fn push_to_talk_requires_a_desktop_binding_when_enabled() {
+        let mut settings = VoiceSettings { push_to_talk: true, ..VoiceSettings::default() };
+        assert_eq!(settings.validate(), Err(SettingsError::MissingPushToTalkBinding));
+        settings.push_to_talk_binding = Some("V".into());
+        assert!(settings.validate().is_ok());
+    }
+
+    #[test]
+    fn rejects_invalid_gain_and_distance() {
+        let mut settings = VoiceSettings { microphone_gain: f32::NAN, ..VoiceSettings::default() };
+        assert_eq!(settings.validate(), Err(SettingsError::InvalidMicrophoneGain));
+        settings.microphone_gain = 1.0;
+        settings.activation_distance = 0;
+        assert_eq!(settings.validate(), Err(SettingsError::ZeroActivationDistance));
+    }
+
+    #[test]
+    fn players_can_be_indexed_without_changing_the_ui_list() {
+        let players = vec![VoicePlayer {
+            id: [7; 16], display_name: "Alex".into(), muted: false, volume: 1.0,
+        }];
+        assert_eq!(players_by_id(&players).len(), 1);
+        assert_eq!(players_by_id(&players)[&[7; 16]].display_name, "Alex");
+    }
+}
