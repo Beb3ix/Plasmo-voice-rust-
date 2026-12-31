@@ -15,6 +15,7 @@ use std::sync::Mutex;
 const PANEL_ID: &str = "plasmo_voice";
 
 struct VoicePanel {
+    size: [f32; 2],
     widgets: Widgets,
     mic: WidgetId,
     close: WidgetId,
@@ -32,7 +33,7 @@ impl VoicePanel {
             [left + 120.0, panel_top + 82.0, 88.0, 28.0],
             Text::literal("Close"),
         ));
-        Self { widgets, mic, close }
+        Self { size: [width, panel_top], widgets, mic, close }
     }
 }
 
@@ -137,7 +138,10 @@ impl Hooks for PlasmoVoiceMod {
         );
 
         let mut panel = self.panel.lock().unwrap();
-        let panel = panel.get_or_insert_with(|| VoicePanel::new(width, panel_top));
+        if panel.as_ref().map_or(true, |current| current.size != [width, panel_top]) {
+            *panel = Some(VoicePanel::new(width, panel_top));
+        }
+        let panel = panel.as_mut().expect("panel was initialized");
         let mic_enabled = *self.mic_test_enabled.lock().unwrap();
         let status = if mic_enabled { "Mic test: ON" } else { "Mic test: OFF" };
         event.draw.text(status, [panel_left + 14.0, panel_top + 62.0], 0xFFFFFFFF, false);
