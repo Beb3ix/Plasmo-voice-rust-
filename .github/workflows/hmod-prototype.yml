@@ -23,21 +23,8 @@ jobs:
         run: cargo horizon-mod new plasmo_voice --template native --horizon ae632edf48f6cae3ba52a5c81523ec712488c9cc
         working-directory: ${{ github.workspace }}/integration/horizon/hmod
 
-      - name: Install prototype source and enable UDP capability
-        shell: bash
-        run: |
-          cp src/lib.rs plasmo_voice/src/lib.rs
-          python3 - <<'PY'
-          from pathlib import Path
-          path = Path("plasmo_voice/horizon-mod.toml")
-          text = path.read_text()
-          marker = "[native]\n"
-          if marker not in text:
-              raise SystemExit("generated manifest has no [native] table")
-          if "udp_socket" not in text:
-              text = text.replace(marker, marker + "udp_socket = true\n", 1)
-          path.write_text(text)
-          PY
+      - name: Install prototype source
+        run: cp src/lib.rs plasmo_voice/src/lib.rs
         working-directory: ${{ github.workspace }}/integration/horizon/hmod
 
       - name: Check native HMOD source
