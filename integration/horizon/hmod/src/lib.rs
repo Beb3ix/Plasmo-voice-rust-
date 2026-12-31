@@ -17,7 +17,6 @@ const PANEL_ID: &str = "plasmo_voice";
 struct VoicePanel {
     size: [f32; 2],
     widgets: Widgets,
-    mic: WidgetId,
     close: WidgetId,
 }
 
@@ -25,22 +24,17 @@ impl VoicePanel {
     fn new(width: f32, height: f32, panel_top: f32) -> Self {
         let left = (width / 2.0 - 104.0).max(8.0);
         let mut widgets = Widgets::new();
-        let mic = widgets.add_button(Button::new(
-            [left, panel_top + 112.0, 112.0, 28.0],
-            Text::literal("Microphone: test"),
-        ));
         let close = widgets.add_button(Button::new(
-            [left + 120.0, panel_top + 112.0, 88.0, 28.0],
+            [left + 60.0, panel_top + 112.0, 88.0, 28.0],
             Text::literal("Close"),
         ));
-        Self { size: [width, height], widgets, mic, close }
+        Self { size: [width, height], widgets, close }
     }
 }
 
 #[derive(Default)]
 struct PlasmoVoiceMod {
     panel: Mutex<Option<VoicePanel>>,
-    mic_test_enabled: Mutex<bool>,
     close_requested: AtomicBool,
     hud_button_rect: Mutex<[f32; 4]>,
     udp_socket: Mutex<Option<std::sync::Arc<dyn mod_api::UdpDatagramSocket>>>,
@@ -50,10 +44,6 @@ struct PlasmoVoiceMod {
 impl PlasmoVoiceMod {
     fn handle_outcome(&self, outcome: Outcome, panel: &VoicePanel) {
         match outcome {
-            Outcome::Pressed(id) if id == panel.mic => {
-                let mut enabled = self.mic_test_enabled.lock().unwrap();
-                *enabled = !*enabled;
-            }
             Outcome::Pressed(id) if id == panel.close => {
                 self.close_requested.store(true, Ordering::Relaxed);
             }
@@ -155,9 +145,12 @@ impl Hooks for PlasmoVoiceMod {
             *panel = Some(VoicePanel::new(width, height, panel_top));
         }
         let panel = panel.as_mut().expect("panel was initialized");
-        let mic_enabled = *self.mic_test_enabled.lock().unwrap();
-        let status = if mic_enabled { "Mic test: ON" } else { "Mic test: OFF" };
-        event.draw.text(status, [panel_left + 14.0, panel_top + 62.0], 0xFFFFFFFF, false);
+        event.draw.text(
+            "Microphone: unavailable (SDK backend missing)",
+            [panel_left + 14.0, panel_top + 62.0],
+            0xFFFFC080,
+            false,
+        );
         let udp_status = if let Some(socket) = self.udp_socket.lock().unwrap().as_ref() {
             format!("UDP ready: {}", socket.local_addr())
         } else if let Some(error) = self.udp_error.lock().unwrap().as_ref() {
