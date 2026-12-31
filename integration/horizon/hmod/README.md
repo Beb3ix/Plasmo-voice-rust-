@@ -35,13 +35,12 @@ The output is `target/horizon-mod/plasmo_voice.hmod`. Install it only into a dis
 - F8 remains as a desktop diagnostic fallback.
 - The panel uses Horizon's documented widget layer and mouse press/release hooks. It explicitly reports microphone capture as unavailable instead of presenting a nonfunctional test toggle; the published SDK has no capture backend.
 - The pointer path is implemented against Horizon's public API. Whether Voxel's iOS build translates touchscreen taps into the same pointer events still requires testing on the actual device.
-- The mod opens the Horizon UDP socket and drains its non-blocking receive queue on client ticks; the panel reports the number of received datagrams. It does not yet send Plasmo probes, validate datagram secrets, or run the Plasmo UDP handshake.
+- The mod opens the Horizon UDP socket only for an active server connection and drains its non-blocking receive queue on client ticks; the panel reports the number of received datagrams. It does not yet send Plasmo probes, validate datagram secrets, or run the Plasmo UDP handshake.
 - No audio capture or Plasmo control-channel connection is started by this prototype yet.
 
 The next integration step is to connect the portable Plasmo UDP runtime to Horizon's `UdpSocketRef`, then route decoded PCM into `AudioStreamRef`. Microphone capture needs a backend or another approved capture path. Do not claim Voxel compatibility until the generated package loads and the UI is tested on the actual Voxel 26.3 engine.
 
 
-The HMOD observes incoming play-phase custom payloads with the read-only Horizon packet hook. It increments a counter only; payload bytes are not retained or logged. Plasmo payload decoding and the UDP handshake are not implemented yet.
+The read-only `client_packet` hook counts decoded play-phase custom payloads and separately counts `plasmo:voice/v2` matches. It does not retain or log payload bytes, decode control packets, or observe configuration/network-thread packets.
 
-
-The diagnostic panel distinguishes all incoming play custom payloads from those on `plasmo:voice/v2`. It counts channel matches only; it does not retain payload bytes or decode the Plasmo control packet yet.
+The diagnostic UDP socket is opened only while the host reports an active server connection. It is dropped on disconnect or socket closure and recreated for a later connection. This is only a transport-capability test: no Plasmo UDP probe, secret validation, audio transmission or playback is implemented.
