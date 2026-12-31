@@ -667,6 +667,17 @@ mod tests {
     }
     
     #[test]
+    fn packet_after_source_end_starts_a_fresh_jitter_stream() {
+        let mut buffer = JitterBuffer::new(3, 8);
+        assert_eq!(buffer.insert(10, vec![10]), InsertResult::Inserted);
+        buffer.mark_end(10);
+        assert_eq!(buffer.end_sequence(), Some(10));
+        assert_eq!(buffer.insert(11, vec![11]), InsertResult::Inserted);
+        assert_eq!(buffer.end_sequence(), None);
+        assert_eq!(buffer.pop_next(), PlayoutFrame::Waiting);
+    }
+
+    #[test]
     fn jitter_buffer_drains_through_end_sequence_then_signals_end() {
         let mut buffer = JitterBuffer::new(3, 8);
         assert_eq!(buffer.insert(10, vec![10]), InsertResult::Inserted);
