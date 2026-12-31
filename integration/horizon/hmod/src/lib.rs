@@ -6,8 +6,9 @@
 use mod_api::client::widgets::{Button, Outcome, WidgetId, Widgets};
 use mod_api::{
     self, ClientHost, ClientTickPreEvent, ClientPacketEvent, Flow, GuiRenderPostEvent, Hooks, InputKeyEvent,
-    KeyAction, MouseButtonPreEvent, PayloadsClientHost, ScreenMouseButtonPressedPreEvent,
-    ScreenMouseButtonReleasedPreEvent, ScreenRenderPostEvent, Text,
+    KeyAction, MouseButtonPreEvent, PayloadId, PayloadsClientHost, RegistrationContext,
+    Registrar, ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
+    ScreenRenderPostEvent, Text,
 };
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -57,6 +58,17 @@ impl PlasmoVoiceMod {
 
 #[mod_api::horizon_mod]
 impl Hooks for PlasmoVoiceMod {
+    /// Register the original Paper-compatible Plasmo Voice play channel as raw payload.
+    /// Control messages are still observed by client_packet until the portable
+    /// handshake handler is integrated; no payload bytes are consumed here.
+    fn register(&self, registrar: &mut dyn Registrar, _: &RegistrationContext) {
+        let channel = PayloadId("plasmo:voice/v2".to_owned());
+        registrar
+            .payload_handlers()
+            .registrar("2.2.1")
+            .play_raw(channel, None);
+    }
+
     /// Draw the prototype Voice badge after the normal game GUI.
     fn gui_render_post(&self, host: &dyn ClientHost, event: &mut GuiRenderPostEvent<'_>) {
         if !host.playing() || event.gui_hidden {
