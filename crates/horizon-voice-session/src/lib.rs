@@ -317,6 +317,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn session_action_debug_redacts_connection_secret_and_control_bytes() {
+        let action = SessionAction::OpenUdp {
+            host: "127.0.0.1".into(),
+            port: 25565,
+            secret: [0x5a; 16],
+        };
+        let debug = format!("{action:?}");
+        assert!(debug.contains("[REDACTED]"));
+        assert!(!debug.contains("90, 90, 90"));
+        let payload = SessionAction::SendControlPayload(vec![0xaa, 0xbb, 0xcc]);
+        let debug = format!("{payload:?}");
+        assert!(debug.contains("3 bytes"));
+        assert!(!debug.contains("170, 187, 204"));
+    }
+
+    #[test]
     fn enforces_session_and_udp_endpoint_lifecycle() {
         let mut session = VoiceSession::new();
         assert_eq!(session.state(), VoiceSessionState::Disconnected);
