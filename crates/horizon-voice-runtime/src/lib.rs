@@ -444,23 +444,15 @@ impl VoiceCapturePipeline {
     pub fn encode_input(
         &mut self,
         input_pcm: &[f32],
-    ) -> Result<Vec<(i64, Vec<u8>)>, CapturePipelineError> {
-        let encoded = self.encoder.encode_ready_frames(input_pcm)?;
-        let mut frames = Vec::with_capacity(encoded.len());
-        for packet in encoded {
-            let sequence = self.next_sequence;
-            self.next_sequence = self.next_sequence
-                .checked_add(1)
-                .ok_or(CapturePipelineError::SequenceExhausted)?;
-            frames.push((sequence, packet));
-        }
-        Ok(frames)
+    ) -> Result<Vec<Vec<u8>>, CapturePipelineError> {
+        Ok(self.encoder.encode_ready_frames(input_pcm)?)
     }
 
-    /// Encrypt and send numbered Opus frames. Timestamp advances by 20 ms per frame.
+    /// Encrypt and send Opus frames, assigning sequence numbers only after
+    /// successful socket writes. Timestamp advances by 20 ms per frame.
     pub fn send_frames(
-        &self,
-        frames: &[(i64, Vec<u8>)],
+        &mut self,
+        frames: &[Vec<u8>],
         transport: &UdpVoiceTransport,
         session: &VoiceSession,
         activation_id: [u8; 16],
@@ -468,17 +460,24 @@ impl VoiceCapturePipeline {
         timestamp_ms: i64,
     ) -> Result<usize, CapturePipelineError> {
         let stereo = self.encoder.channels() == 2;
-        let mut sent_frames = 0;
-        for (sequence, packet) in frames {
+        let mut sent_frames = 0usize;
+        for packet in frames {
+            let sequence = self.next_sequence;
+            let frame_offset = i64::try_from(sent_frames)
+                .map_err(|_| CapturePipelineError::SequenceExhausted)?
+                .saturating_mul(20);
             transport.send_player_audio(
                 session,
                 packet,
-                *sequence,
+                sequence,
                 activation_id,
                 distance,
                 stereo,
-                timestamp_ms.saturating_add(sent_frames * 20),
+                timestamp_ms.saturating_add(frame_offset),
             )?;
+            self.next_sequence = self.next_sequence
+                .checked_add(1)
+                .ok_or(CapturePipelineError::SequenceExhausted)?;
             sent_frames += 1;
         }
         Ok(sent_frames)
@@ -734,13 +733,10 @@ mod tests {
         let pcm = vec![0.1f32; FRAME_SAMPLES * 2];
         let frames = capture.encode_input(&pcm).unwrap();
         assert_eq!(frames.len(), 2);
-        assert_eq!(frames[0].0, 0);
-        assert_eq!(frames[1].0, 1);
-        assert!(frames.iter().all(|(_, packet)| !packet.is_empty()));
-        assert_eq!(capture.next_sequence(), 2);
-        let end = capture.end_payload(&[0x22; 16], 32).unwrap();
-        assert_eq!(end[0], 12);
-        assert_eq!(&end[1..9], &1i64.to_be_bytes());
+        assert!(frames.iter().all(|packet| !packet.is_empty()));
+        // Sequence numbers are committed only after a successful UDP send.
+        assert_eq!(capture.next_sequence(), 0);
+        assert!(capture.end_payload(&[0x22; 16], 32).is_none());
     }
 
     #[test]
