@@ -182,7 +182,7 @@ impl UdpVoiceTransport {
         let (_, _, secret) = session
             .udp_endpoint()
             .ok_or(SessionError::UdpEndpointNotAnnounced)?;
-        let packet = Datagram::decode(&buffer[..length], secret)
+        let packet = Datagram::decode_clientbound(&buffer[..length], secret)
             .map_err(|error| UdpTransportError::Io(io::Error::new(io::ErrorKind::InvalidData, error)))?;
         if matches!(packet.packet, VoicePacket::Ping { .. }) {
             self.last_keep_alive_ms = Some(now_ms);
