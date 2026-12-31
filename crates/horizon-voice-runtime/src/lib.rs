@@ -751,6 +751,31 @@ mod tests {
     }
 
     #[test]
+    fn source_metadata_refresh_requests_are_rate_limited_to_one_per_second() {
+        let mut router = VoiceAudioRouter::new();
+        let source_id = [0x4b; 16];
+        router.register_source(source_info(source_id, false, [0x44; 16]), 0).unwrap();
+        let mut packet = source_packet(source_id, 1, opus_frame());
+        if let VoicePacket::SourceAudio { source_state, .. } = &mut packet.packet {
+            *source_state = 2;
+        }
+        assert_eq!(
+            router.push_datagram(&packet, 100).unwrap(),
+            RouteResult::Queued(InsertResult::Inserted)
+        );
+        assert_eq!(router.take_source_info_requests(100), vec![source_id]);
+        if let VoicePacket::SourceAudio { frame, .. } = &mut packet.packet {
+            frame.sequence = 2;
+        }
+        assert_eq!(
+            router.push_datagram(&packet, 500).unwrap(),
+            RouteResult::Queued(InsertResult::Inserted)
+        );
+        assert!(router.take_source_info_requests(500).is_empty());
+        assert_eq!(router.take_source_info_requests(1_100), vec![source_id]);
+    }
+
+    #[test]
     fn unknown_source_info_requests_are_emitted_once_until_expiry() {
         let mut router = VoiceAudioRouter::new();
         let source_id = [0x5a; 16];
