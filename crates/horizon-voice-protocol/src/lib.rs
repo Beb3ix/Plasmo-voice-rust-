@@ -1302,6 +1302,45 @@ impl ControlPacket {
         vec![11, u8::from(voice_disabled), u8::from(microphone_muted)]
     }
 
+    /// Encode a source metadata request (packet ID 15).
+    pub fn encode_source_info_request(source_id: &[u8; 16]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(17);
+        out.push(ControlKind::SourceInfoRequest as u8);
+        out.extend_from_slice(source_id);
+        out
+    }
+
+    /// Encode the end of a client microphone stream (packet ID 12).
+    pub fn encode_player_audio_end(
+        sequence: i64,
+        activation_id: &[u8; 16],
+        distance: i16,
+    ) -> Vec<u8> {
+        let mut out = Vec::with_capacity(27);
+        out.push(ControlKind::PlayerAudioEnd as u8);
+        out.extend_from_slice(&sequence.to_be_bytes());
+        out.extend_from_slice(activation_id);
+        out.extend_from_slice(&distance.to_be_bytes());
+        out
+    }
+
+    /// Encode the selected distance for each active voice activation (packet ID 13).
+    pub fn encode_activation_distances(
+        distances: &[([u8; 16], i32)],
+    ) -> Result<Vec<u8>, DecodeError> {
+        if distances.len() > 127 {
+            return Err(DecodeError::InvalidLength(distances.len()));
+        }
+        let mut out = Vec::with_capacity(5 + distances.len() * 20);
+        out.push(ControlKind::PlayerActivationDistances as u8);
+        out.extend_from_slice(&(distances.len() as i32).to_be_bytes());
+        for (activation_id, distance) in distances {
+            out.extend_from_slice(activation_id);
+            out.extend_from_slice(&distance.to_be_bytes());
+        }
+        Ok(out)
+    }
+
     /// Encode the serverbound player-info response (packet ID 10).
     pub fn encode_player_info(
         voice_disabled: bool,
@@ -1611,6 +1650,30 @@ mod control_tests {
             ControlPacket::decode_clientbound(&[2, 0]),
             Err(DecodeError::TrailingBytes(1))
         );
+    }
+
+    #[test]
+    fn encodes_source_request_audio_end_and_activation_distances() {
+        let source_id = [0x11; 16];
+        assert_eq!(
+            ControlPacket::encode_source_info_request(&source_id),
+            [vec![15], source_id.to_vec()].concat()
+        );
+        let activation_id = [0x22; 16];
+        let end = ControlPacket::encode_player_audio_end(7, &activation_id, 32);
+        assert_eq!(end[0], 12);
+        assert_eq!(&end[1..9], &7i64.to_be_bytes());
+        assert_eq!(&end[9..25], &activation_id);
+        assert_eq!(&end[25..27], &32i16.to_be_bytes());
+        let distances = ControlPacket::encode_activation_distances(&[(activation_id, 64)]).unwrap();
+        assert_eq!(distances[0], 13);
+        assert_eq!(&distances[1..5], &1i32.to_be_bytes());
+        assert_eq!(&distances[5..21], &activation_id);
+        assert_eq!(&distances[21..25], &64i32.to_be_bytes());
+        assert!(matches!(
+            ControlPacket::encode_activation_distances(&vec![([0; 16], 1); 128]),
+            Err(DecodeError::InvalidLength(128))
+        ));
     }
 
     #[test]
