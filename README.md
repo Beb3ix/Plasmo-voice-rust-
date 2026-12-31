@@ -34,6 +34,7 @@ This repository extracts the protocol and audio crates from the Horizon iOS inte
 - `crates/horizon-voice-udp` — non-blocking connected UDP socket, ping handshake/keep-alive, encrypted PlayerAudio send path and authenticated/decrypted receive path.
 - `crates/horizon-voice-runtime` — unified session facade, per-source Opus/PCM receive router, source metadata lifecycle, per-player mute/global deafen, bounded pre-metadata buffering and PCM-to-Opus transmit pipeline.
 - `docs/host-integration.md` — host adapter contract for control packets, UDP polling, source metadata, playout and microphone PCM.
+- `docs/horizon-adapter.md` — migration plan from the reference Horizon snapshot to the portable runtime and mixer.
 - `docs/` — protocol, platform and integration notes.
 
 ## Requirements
