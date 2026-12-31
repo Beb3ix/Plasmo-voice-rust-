@@ -42,3 +42,6 @@ The next integration step is to connect the portable Plasmo UDP runtime to Horiz
 
 
 The HMOD observes incoming play-phase custom payloads with the read-only Horizon packet hook. It increments a counter only; payload bytes are not retained or logged. Plasmo payload decoding and the UDP handshake are not implemented yet.
+
+
+The diagnostic panel distinguishes all incoming play custom payloads from those on `plasmo:voice/v2`. It counts channel matches only; it does not retain payload bytes or decode the Plasmo control packet yet.
