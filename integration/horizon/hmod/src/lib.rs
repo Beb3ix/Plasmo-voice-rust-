@@ -41,6 +41,7 @@ struct PlasmoVoiceMod {
     udp_error: Mutex<Option<String>>,
     udp_datagrams_received: AtomicUsize,
     custom_payloads_received: AtomicUsize,
+    plasmo_payloads_received: AtomicUsize,
 }
 
 impl PlasmoVoiceMod {
@@ -105,8 +106,11 @@ impl Hooks for PlasmoVoiceMod {
 
     /// Observe incoming play-phase custom payloads without retaining their contents.
     fn client_packet(&self, _: &mut dyn ClientHost, event: &mut ClientPacketEvent<'_>) {
-        if event.packet.custom_payload.is_some() {
+        if let Some(payload) = event.packet.custom_payload.as_ref() {
             self.custom_payloads_received.fetch_add(1, Ordering::Relaxed);
+            if payload.channel.as_str() == "plasmo:voice/v2" {
+                self.plasmo_payloads_received.fetch_add(1, Ordering::Relaxed);
+            }
         }
     }
 
@@ -177,6 +181,13 @@ impl Hooks for PlasmoVoiceMod {
             "UDP: opening...".to_owned()
         };
         event.draw.text(&udp_status, [panel_left + 14.0, panel_top + 82.0], 0xFFB8C4D8, false);
+        let plasmo_payloads = self.plasmo_payloads_received.load(Ordering::Relaxed);
+        event.draw.text(
+            &format!("Plasmo channel packets: {plasmo_payloads}"),
+            [panel_left + 14.0, panel_top + 136.0],
+            0xFFB8C4D8,
+            false,
+        );
         let payloads = self.custom_payloads_received.load(Ordering::Relaxed);
         event.draw.text(
             &format!("Play custom payloads: {payloads}"),
