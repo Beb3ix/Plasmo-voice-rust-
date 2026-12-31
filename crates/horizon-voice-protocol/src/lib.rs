@@ -420,9 +420,9 @@ mod tests {
         };
         let debug = format!("{packet:?}");
         assert!(debug.contains("[REDACTED]"));
-        assert!(!debug.contains("2222222222222222"));
-        assert!(!debug.contains("dead"));
-        assert!(!debug.contains("1111111111111111"));
+        assert!(debug.contains("data_len"));
+        assert!(!debug.contains("222, 173, 190, 239"));
+        assert!(!debug.contains("17, 17, 17, 17, 17, 17, 17, 17"));
     }
 
     #[test]
