@@ -13,7 +13,7 @@ use horizon_voice_protocol::{
     ControlPacket, Datagram, VoicePacket, VoiceSourceExtra, VoiceSourceInfo,
 };
 use horizon_voice_session::{SessionAction, SessionError, VoiceSession};
-use horizon_voice_udp::{UdpTransportError, UdpVoiceTransport};
+use horizon_voice_udp::{UdpEvent, UdpTransportError, UdpVoiceTransport};
 
 const MAX_PENDING_PACKETS_PER_SOURCE: usize = 8;
 const PENDING_SOURCE_TTL_MS: i64 = 5_000;
@@ -846,6 +846,25 @@ impl VoiceRuntime {
         Ok(self.audio.push_datagram(datagram, now_ms)?)
     }
 
+    /// Apply a UDP transport event to the session and audio router. The first
+    /// Ping event completes UDP readiness; audio packets are routed immediately.
+    pub fn handle_udp_event(
+        &mut self,
+        event: UdpEvent,
+        now_ms: i64,
+    ) -> Result<Option<RouteResult>, VoiceRuntimeError> {
+        match event {
+            UdpEvent::Connected => {
+                self.mark_udp_connected()?;
+                Ok(None)
+            }
+            UdpEvent::KeepAlive => Ok(None),
+            UdpEvent::Packet(datagram) => {
+                self.push_udp_datagram(&datagram, now_ms).map(Some)
+            }
+        }
+    }
+
     /// Build one serverbound SourceInfoRequest payload for every newly unknown source.
     pub fn take_source_info_request_payloads(&mut self, now_ms: i64) -> Vec<Vec<u8>> {
         self.audio
@@ -1175,6 +1194,21 @@ mod tests {
         // Sequence numbers are committed only after a successful UDP send.
         assert_eq!(capture.next_sequence(), 0);
         assert!(capture.end_payload(&[0x22; 16], 32).is_none());
+    }
+
+    #[test]
+    fn runtime_completes_udp_readiness_on_first_ping_event() {
+        let mut runtime = VoiceRuntime::new();
+        runtime.begin();
+        let mut connection = vec![1];
+        connection.extend_from_slice(&[0x5a; 16]);
+        connection.extend_from_slice(&[0, 9]);
+        connection.extend_from_slice(b"127.0.0.1");
+        connection.extend_from_slice(&25565u32.to_be_bytes());
+        runtime.handle_control_payload(&connection, "26.3", "2.2.1", 0).unwrap();
+        runtime.mark_udp_socket_open().unwrap();
+        runtime.handle_udp_event(UdpEvent::Connected, 1).unwrap();
+        assert_eq!(runtime.session().state(), horizon_voice_session::VoiceSessionState::AwaitingConfig);
     }
 
     #[test]
