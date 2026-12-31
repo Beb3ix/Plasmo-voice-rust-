@@ -41,8 +41,3 @@ The output is `target/horizon-mod/plasmo_voice.hmod`. Install it only into a dis
 - No audio capture or Plasmo control-channel connection is started by this prototype yet.
 
 The next integration step is to connect the portable Plasmo UDP runtime to Horizon's `UdpSocketRef`, then route decoded PCM into `AudioStreamRef`. Microphone capture needs a backend or another approved capture path. Do not claim Voxel compatibility until the generated package loads and the UI is tested on the actual Voxel 26.3 engine.
-
-
-The read-only `client_packet` hook counts decoded play-phase custom payloads and separately counts `plasmo:voice/v2` matches. It does not retain or log payload bytes, decode control packets, or observe configuration/network-thread packets.
-
-The diagnostic UDP socket is opened only while the host reports an active server connection. It is dropped on disconnect or socket closure and recreated for a later connection. This is only a transport-capability test: no Plasmo UDP probe, secret validation, audio transmission or playback is implemented.
