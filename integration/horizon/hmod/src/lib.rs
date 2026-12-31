@@ -40,7 +40,6 @@ struct PlasmoVoiceMod {
     udp_socket: Mutex<Option<std::sync::Arc<dyn mod_api::UdpDatagramSocket>>>,
     udp_error: Mutex<Option<String>>,
     udp_datagrams_received: AtomicUsize,
-    udp_last_source: Mutex<Option<String>>,
 }
 
 impl PlasmoVoiceMod {
@@ -125,9 +124,6 @@ impl Hooks for PlasmoVoiceMod {
             let datagrams = socket.poll();
             if !datagrams.is_empty() {
                 self.udp_datagrams_received.fetch_add(datagrams.len(), Ordering::Relaxed);
-                if let Some(last) = datagrams.last() {
-                    *self.udp_last_source.lock().unwrap() = Some(last.source.clone());
-                }
             }
         }
     }
