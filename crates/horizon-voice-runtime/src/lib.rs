@@ -493,6 +493,9 @@ impl VoiceCapturePipeline {
         let mut sent_frames = 0usize;
         for packet in frames {
             let sequence = self.next_sequence;
+            let next_sequence = sequence
+                .checked_add(1)
+                .ok_or(CapturePipelineError::SequenceExhausted)?;
             let frame_offset = i64::try_from(sent_frames)
                 .map_err(|_| CapturePipelineError::SequenceExhausted)?
                 .saturating_mul(20);
@@ -505,9 +508,7 @@ impl VoiceCapturePipeline {
                 stereo,
                 timestamp_ms.saturating_add(frame_offset),
             )?;
-            self.next_sequence = self.next_sequence
-                .checked_add(1)
-                .ok_or(CapturePipelineError::SequenceExhausted)?;
+            self.next_sequence = next_sequence;
             sent_frames += 1;
         }
         Ok(sent_frames)
