@@ -635,4 +635,15 @@ mod tests {
         assert_eq!(buffer.pop_next(), PlayoutFrame::Ended);
         assert_eq!(buffer.len(), 0);
     }
+
+    #[test]
+    fn jitter_buffer_bounds_plc_gap_before_end_marker() {
+        let mut buffer = JitterBuffer::new(1, 2);
+        assert_eq!(buffer.insert(1, vec![1]), InsertResult::Inserted);
+        buffer.mark_end(10_000);
+        assert_eq!(buffer.pop_next(), PlayoutFrame::Packet(vec![1]));
+        assert_eq!(buffer.pop_next(), PlayoutFrame::Lost);
+        assert_eq!(buffer.pop_next(), PlayoutFrame::Lost);
+        assert_eq!(buffer.pop_next(), PlayoutFrame::Ended);
+    }
 }
