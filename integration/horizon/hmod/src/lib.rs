@@ -43,6 +43,8 @@ struct PlasmoVoiceMod {
     mic_test_enabled: Mutex<bool>,
     close_requested: AtomicBool,
     hud_button_rect: Mutex<[f32; 4]>,
+    udp_socket: Mutex<Option<std::sync::Arc<dyn mod_api::UdpDatagramSocket>>>,
+    udp_error: Mutex<Option<String>>,
 }
 
 impl PlasmoVoiceMod {
@@ -113,6 +115,17 @@ impl Hooks for PlasmoVoiceMod {
         if self.close_requested.swap(false, Ordering::Relaxed) {
             host.mod_screen_close(PANEL_ID);
         }
+
+        // Open the mod-scoped UDP socket once. The actual Plasmo handshake is
+        // driven by the portable runtime in a later adapter step.
+        let needs_socket = self.udp_socket.lock().unwrap().is_none()
+            && self.udp_error.lock().unwrap().is_none();
+        if needs_socket {
+            match host.open_udp_socket() {
+                Ok(socket) => *self.udp_socket.lock().unwrap() = Some(socket),
+                Err(error) => *self.udp_error.lock().unwrap() = Some(format!("{error:?}")),
+            }
+        }
     }
 
     /// The screen controls use Horizon's widget layer, so mouse and touch
@@ -145,6 +158,14 @@ impl Hooks for PlasmoVoiceMod {
         let mic_enabled = *self.mic_test_enabled.lock().unwrap();
         let status = if mic_enabled { "Mic test: ON" } else { "Mic test: OFF" };
         event.draw.text(status, [panel_left + 14.0, panel_top + 62.0], 0xFFFFFFFF, false);
+        let udp_status = if let Some(socket) = self.udp_socket.lock().unwrap().as_ref() {
+            format!("UDP ready: {}", socket.local_addr())
+        } else if let Some(error) = self.udp_error.lock().unwrap().as_ref() {
+            format!("UDP unavailable: {error}")
+        } else {
+            "UDP: opening...".to_owned()
+        };
+        event.draw.text(&udp_status, [panel_left + 14.0, panel_top + 82.0], 0xFFB8C4D8, false);
         let _ = panel.widgets.draw(&mut *event.draw, host, event.screen.mouse);
     }
 
