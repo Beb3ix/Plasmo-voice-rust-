@@ -135,16 +135,24 @@ A successful SDK CI run is not evidence that these host-level criteria pass.
 
 ## Current implementation snapshot
 
-The repository now contains `integration/horizon/hmod/src/lib.rs`, a native-mod UI prototype using the 26.3 public mod API surface:
+The repository contains `integration/horizon/hmod/src/lib.rs`, a native-mod UI and host-capability prototype:
 
 - `gui_render_post` paints the Voice badge in the top-right HUD area.
-- `mouse_button_pre` hit-tests the badge rectangle using the host cursor and opens the mod screen on a primary pointer press.
-- `screen_render_post` draws a diagnostic Voice panel with Horizon's widget API.
-- Screen mouse press/release hooks route input to the widgets; the close action is applied on the next client tick.
-- F8 is retained as a desktop fallback.
+- `mouse_button_pre` opens the mod screen when the badge is pressed.
+- `screen_render_post` draws a diagnostic Voice panel; the Horizon widget layer handles the Close button.
+- The panel reports microphone capture as unavailable because the published SDK's capture method has no backend.
+- `client_packet` observes decoded play-phase custom payloads read-only. It counts all payloads and matches for `plasmo:voice/v2`, but does not retain or decode their bytes. It does not observe configuration-phase or network-thread packets.
+- `client_tick_pre` opens a mod-scoped UDP socket only while the host reports an active server connection. It drains received datagrams, drops the socket after disconnect or closure, and opens a fresh socket for a later connection.
+- F8 remains a desktop diagnostic fallback. The pointer-to-touch path still needs testing in Voxel on a physical iOS device.
 
-The microphone button only toggles a test flag. It does not start capture or transmit voice. Pointer-to-touch translation on Voxel iOS is not yet device-verified.
+The diagnostic HMOD does **not** yet register a client handler for `plasmo:voice/v2`, decode the Plasmo control handshake, send UDP probes, validate datagram secrets, or transmit/play voice audio. The public SDK exposes a PCM output stream, but this adapter does not yet connect the Plasmo playout pipeline to it. Microphone capture remains blocked by the missing SDK backend.
 
-A manual/push-triggered workflow, `.github/workflows/hmod-prototype.yml`, generates a native mod against a public Horizon 26.3 fork revision, runs `cargo horizon-mod check`, builds the `.hmod` and uploads it as an Actions artifact. This validates the public fork API only; it does not prove compatibility with Voxel's exact embedded engine revision.
+The manual/push-triggered workflow `.github/workflows/hmod-prototype.yml` builds against the pinned public Horizon SDK and uploads a `.hmod` artifact. A successful workflow validates compilation against that SDK revision only. It does not prove that Voxel 0.17.1 embeds the same Horizon/Mixins revisions, that touch input reaches the HMOD, or that network/audio works on-device.
 
-The next blockers are the exact Voxel Horizon/Mixins build pins and proof of a mod-facing UDP socket plus audio capture/playback API in that exact SDK. The public fork sources reviewed so far do not establish those two capabilities. Do not add an undocumented manifest permission or claim full voice networking until this is resolved.
+The next implementation blockers are:
+1. Confirm Voxel 0.17.1's exact Horizon and Mixins build pins.
+2. Add a registered raw client handler for `plasmo:voice/v2` and connect it to the portable Plasmo handshake/runtime.
+3. Provide a supported iOS microphone capture backend, then connect decoded PCM to the host output stream.
+4. Verify connection lifecycle, UDP traffic and two-way audio on a physical device against an unmodified Paper + Plasmo Voice server.
+
+Do not claim Voxel compatibility or working voice chat until those host-level checks pass.
