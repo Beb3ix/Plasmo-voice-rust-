@@ -20,8 +20,8 @@ Create and resolve the socket on a network worker, not on the render/game thread
 ## 2. Poll UDP and route received audio
 
 - Call `UdpVoiceTransport::tick(runtime.session(), now_ms)` periodically (about once per second) while the transport is connecting. It sends the initial Plasmo Voice Ping probe.
-- Poll `try_recv(runtime.session(), now_ms)` frequently from the network worker. On the first `UdpEvent::Connected`, call `runtime.mark_udp_connected()`. Later Ping packets return `UdpEvent::KeepAlive`; returned `UdpEvent::Packet(datagram)` values are authenticated and decrypted by the session.
-- Pass each `UdpEvent::Packet(datagram)` to `runtime.push_udp_datagram(&datagram, now_ms)`.
+- Poll `try_recv(runtime.session(), now_ms)` frequently from the network worker. Pass each event to `runtime.handle_udp_event(event, now_ms)`: it marks the session ready on the first `UdpEvent::Connected`, ignores `UdpEvent::KeepAlive`, and routes authenticated/decrypted `UdpEvent::Packet(datagram)` values.
+- If `handle_udp_event` returns `Some(RouteResult::BufferedUntilSourceInfo)`, send the generated SourceInfoRequest payloads over the TCP channel.
 - When the result is `BufferedUntilSourceInfo` or source-state metadata changes, call `runtime.take_source_info_request_payloads(now_ms)` and send each returned payload over the Minecraft custom-payload channel.
 - If `UdpHealth::TimedOut` is returned, drop the transport, call `runtime.mark_udp_disconnected()` to flush stale audio and apply the host's reconnect policy. The portable crate does not reconnect by itself.
 
