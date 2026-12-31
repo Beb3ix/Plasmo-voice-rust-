@@ -316,6 +316,8 @@ pub enum PlayoutFrame {
     Packet(Vec<u8>),
     /// The next sequence number did not arrive; the caller should invoke Opus PLC.
     Lost,
+    /// The source's end marker has been consumed; reset decoder state for a future stream.
+    Ended,
 }
 
 /// Result of inserting a frame into a jitter buffer.
@@ -338,6 +340,7 @@ pub struct JitterBuffer {
     next_sequence: Option<i64>,
     prebuffer_frames: usize,
     capacity: usize,
+    end_sequence: Option<i64>,
 }
 
 impl Default for JitterBuffer {
@@ -356,6 +359,7 @@ impl JitterBuffer {
             next_sequence: None,
             prebuffer_frames: prebuffer_frames.clamp(1, capacity),
             capacity,
+            end_sequence: None,
         }
     }
 
@@ -379,6 +383,9 @@ impl JitterBuffer {
     /// Insert an encoded frame. Old, duplicate and unbounded-future packets
     /// are discarded without allocating unbounded queue memory.
     pub fn insert(&mut self, sequence: i64, packet: Vec<u8>) -> InsertResult {
+        if self.end_sequence.is_some_and(|end| sequence > end) {
+            self.reset();
+        }
         if packet.is_empty() || packet.len() > MAX_FRAME_BYTES {
             return InsertResult::TooFarAhead;
         }
@@ -401,12 +408,26 @@ impl JitterBuffer {
         InsertResult::Inserted
     }
 
+    /// Mark the final sequence number received in a source stream. The end
+    /// marker is consumed after that sequence (including PLC for missing frames).
+    pub fn mark_end(&mut self, sequence: i64) {
+        self.end_sequence = Some(sequence);
+    }
+
     /// Pop one 20 ms playout slot.
     pub fn pop_next(&mut self) -> PlayoutFrame {
+        if self.frames.is_empty() && self.next_sequence.is_none() && self.end_sequence.is_some() {
+            self.reset();
+            return PlayoutFrame::Ended;
+        }
+        if self.next_sequence.is_some_and(|next| self.end_sequence.is_some_and(|end| next > end)) {
+            self.reset();
+            return PlayoutFrame::Ended;
+        }
         let next = match self.next_sequence {
             Some(next) => next,
             None => {
-                if self.frames.len() < self.prebuffer_frames {
+                if self.frames.len() < self.prebuffer_frames && self.end_sequence.is_none() {
                     return PlayoutFrame::Waiting;
                 }
                 let Some(first) = self.frames.keys().next().copied() else {
@@ -428,6 +449,7 @@ impl JitterBuffer {
     pub fn reset(&mut self) {
         self.frames.clear();
         self.next_sequence = None;
+        self.end_sequence = None;
     }
 }
 
