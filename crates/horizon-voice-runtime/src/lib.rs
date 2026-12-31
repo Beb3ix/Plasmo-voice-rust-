@@ -571,6 +571,24 @@ mod tests {
     }
 
     #[test]
+    fn combined_runtime_drives_control_handshake_and_disconnect_cleanup() {
+        let mut runtime = VoiceRuntime::new();
+        runtime.begin();
+        assert_eq!(
+            runtime.session().state(),
+            horizon_voice_session::VoiceSessionState::AwaitingServer
+        );
+        let actions = runtime.handle_control_payload(&[2], "26.3", "2.2.1", 100).unwrap();
+        assert!(matches!(actions.as_slice(), [SessionAction::SendControlPayload(_)]));
+        runtime.disconnect();
+        assert_eq!(
+            runtime.session().state(),
+            horizon_voice_session::VoiceSessionState::Disconnected
+        );
+        assert_eq!(runtime.audio().source_count(), 0);
+    }
+
+    #[test]
     fn raw_pcm_source_decodes_little_endian_samples() {
         let mut info = source_info([0x99; 16], false, [0x44; 16]);
         info.decoder_info = None;
