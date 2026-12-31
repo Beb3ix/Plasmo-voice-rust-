@@ -21,7 +21,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install Horizon mod tool
-        run: cargo install --locked --git https://github.com/Cha0sCollective/Horizon cargo-horizon-mod
+        run: cargo install --locked --git https://github.com/Cha0sCollective/Horizon --rev b7fad5b4222906033b3a3621924169e9256b1eee cargo-horizon-mod
 
       - name: Generate native mod against published signed Horizon SDK
         run: cargo horizon-mod new plasmo_voice --template native --horizon b7fad5b4222906033b3a3621924169e9256b1eee
