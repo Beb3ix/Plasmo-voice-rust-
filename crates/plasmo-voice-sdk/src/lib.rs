@@ -61,6 +61,13 @@ impl VoiceSettings {
         if !self.output_gain.is_finite() || !(0.0..=2.0).contains(&self.output_gain) {
             return Err(SettingsError::InvalidOutputGain);
         }
+        Ok(())
+    }
+
+    /// Desktop hosts must have a keyboard binding when keyboard PTT is enabled.
+    /// Mobile hosts can use a touch-and-hold control and should call validate().
+    pub fn validate_for_desktop(&self) -> Result<(), SettingsError> {
+        self.validate()?;
         if self.push_to_talk && self.push_to_talk_binding.as_deref().is_none_or(str::is_empty) {
             return Err(SettingsError::MissingPushToTalkBinding);
         }
@@ -160,11 +167,20 @@ mod tests {
     }
 
     #[test]
-    fn push_to_talk_requires_a_desktop_binding_when_enabled() {
-        let mut settings = VoiceSettings { push_to_talk: true, ..VoiceSettings::default() };
-        assert_eq!(settings.validate(), Err(SettingsError::MissingPushToTalkBinding));
-        settings.push_to_talk_binding = Some("V".into());
+    fn mobile_ptt_does_not_require_a_keyboard_binding() {
+        let settings = VoiceSettings { push_to_talk: true, ..VoiceSettings::default() };
         assert!(settings.validate().is_ok());
+        assert_eq!(settings.validate_for_desktop(), Err(SettingsError::MissingPushToTalkBinding));
+    }
+
+    #[test]
+    fn desktop_ptt_requires_a_keyboard_binding() {
+        let settings = VoiceSettings {
+            push_to_talk: true,
+            push_to_talk_binding: Some("V".into()),
+            ..VoiceSettings::default()
+        };
+        assert!(settings.validate_for_desktop().is_ok());
     }
 
     #[test]
