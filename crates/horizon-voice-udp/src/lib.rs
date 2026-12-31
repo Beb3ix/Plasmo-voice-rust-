@@ -1,7 +1,7 @@
 //! Connected UDP transport and keep-alive lifecycle for Plasmo Voice 2.2.x.
 use std::{
     io,
-    net::{SocketAddr, ToSocketAddrs, UdpSocket},
+    net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket},
 };
 use horizon_voice_protocol::{AudioFrame, Datagram, Header, PacketKind, VoicePacket};
 use horizon_voice_session::{SessionError, VoiceSession, VoiceSessionState};
@@ -82,8 +82,12 @@ impl UdpVoiceTransport {
         let (announced_host, port, _) = session
             .udp_endpoint()
             .ok_or(SessionError::UdpEndpointNotAnnounced)?;
-        let host = if announced_host.is_empty() || announced_host == "0.0.0.0" {
-            minecraft_server_host.ok_or(UdpTransportError::MissingFallbackHost)?
+        let unspecified = announced_host.is_empty()
+            || announced_host.parse::<IpAddr>().is_ok_and(|address| address.is_unspecified());
+        let host = if unspecified {
+            minecraft_server_host
+                .filter(|fallback| !fallback.is_empty())
+                .ok_or(UdpTransportError::MissingFallbackHost)?
         } else {
             announced_host
         };
