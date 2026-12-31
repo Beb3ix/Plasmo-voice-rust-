@@ -530,9 +530,14 @@ impl VoiceCapturePipeline {
 
     /// Build the TCP PlayerAudioEnd packet to send after stopping capture.
     pub fn end_payload(&self, activation_id: &[u8; 16], distance: i16) -> Option<Vec<u8>> {
-        self.next_sequence.checked_sub(1).map(|last_sequence| {
-            ControlPacket::encode_player_audio_end(last_sequence, activation_id, distance)
-        })
+        if self.next_sequence == 0 {
+            return None;
+        }
+        Some(ControlPacket::encode_player_audio_end(
+            self.next_sequence - 1,
+            activation_id,
+            distance,
+        ))
     }
 }
 
