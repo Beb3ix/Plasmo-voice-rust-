@@ -2,7 +2,7 @@
 
 Native Rust client implementation of the **Plasmo Voice 2.2.x** protocol, intended to interoperate with unmodified Paper servers running the original Plasmo Voice plugin.
 
-This repository extracts the protocol and audio crates from the Horizon iOS integration so the voice implementation can be developed independently.
+This repository provides a launcher-independent Rust client SDK for the original Plasmo Voice protocol. Horizon (desktop and iOS), Voxel (iOS), and other compatible launchers should integrate the same core through thin host adapters. No launcher-specific UI or OS audio framework belongs in the portable core.
 
 ## Current status
 
@@ -18,9 +18,9 @@ This repository extracts the protocol and audio crates from the Horizon iOS inte
 - [x] Unified portable runtime facade joining control events to per-source audio playout
 - [x] Per-source/per-player mute and global deafen state with immediate queue flushing
 - [x] Portable microphone transmit gate for voice-disable, mute and push-to-talk state
-- [ ] Horizon game-loop, spatial mixer and platform audio-device integration
+- [ ] Host adapters for Horizon desktop, Horizon iOS, Voxel iOS and other launchers
 - [ ] Physical microphone capture and speaker playback on iOS
-- [ ] Voice activity detection and user-facing settings UI
+- [ ] Native Voice UI in Horizon iOS and Voxel iOS (in-game HUD button + touch panel)\n- [ ] Desktop Voice settings and in-game controls
 - [ ] End-to-end interoperability test against an unmodified Paper + Plasmo Voice server
 - [ ] Horizon `.hmod` packaging
 
@@ -32,8 +32,8 @@ This repository extracts the protocol and audio crates from the Horizon iOS inte
 - `crates/horizon-voice-audio` — Opus framing, encoder/decoder wrappers and jitter buffer.
 - `crates/horizon-voice-session` — transport-independent control-channel state machine, UDP lifecycle actions and encrypted datagram helpers.
 - `crates/horizon-voice-udp` — non-blocking connected UDP socket, ping handshake/keep-alive, encrypted PlayerAudio send path and authenticated/decrypted receive path.
-- `crates/horizon-voice-runtime` — unified session facade, per-source Opus/PCM receive router, source metadata lifecycle, per-player mute/global deafen, bounded pre-metadata buffering and PCM-to-Opus transmit pipeline.
-- `docs/host-integration.md` — host adapter contract for control packets, UDP polling, source metadata, playout and microphone PCM.
+- `crates/horizon-voice-runtime` — unified session facade, per-source Opus/PCM receive router, source metadata lifecycle, per-player mute/global deafen, bounded pre-metadata buffering and PCM-to-Opus transmit pipeline.\n- `crates/plasmo-voice-sdk` — launcher-independent public facade, shared settings model, Voice UI state/actions and audio-device descriptors.
+- `docs/host-integration.md` — low-level host adapter contract for control packets, UDP polling, source metadata, playout and microphone PCM.\n- `docs/launcher-integration.md` — cross-launcher architecture and UI requirements for desktop and iOS hosts.
 - `docs/horizon-adapter.md` — migration plan from the reference Horizon snapshot to the portable runtime and mixer.
 - `docs/` — protocol, platform and integration notes.
 
@@ -51,9 +51,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## Target compatibility
 
-The target is the original Plasmo Voice 2.2.x server protocol on Paper. No server-side Horizon plugin or protocol modification is intended.
+The target is the original Plasmo Voice 2.2.x server protocol on Paper. No server-side Horizon plugin or protocol modification is intended. The core is launcher-independent: Horizon desktop, Horizon iOS, Voxel iOS and other compatible hosts use the same plasmo-voice-sdk crate. Each host supplies only its platform audio, input, Minecraft connection and UI adapter.
 
-The portable runtime now joins control negotiation, UDP socket-open/Ping readiness, keep-alive and per-source receive playout. The host still executes control-channel and UDP actions, polls the socket, feeds real microphone PCM into the capture pipeline, schedules 20 ms playout, resolves world positions, spatializes/mixes PCM, handles reconnect policy and owns microphone permission, audio session, device capture and the in-game Voice panel. The Horizon integration snapshot under `integration/horizon/` is reference-only and is not compiled by this workspace.
+The portable runtime now joins control negotiation, UDP socket-open/Ping readiness, keep-alive and per-source receive playout. plasmo-voice-sdk exposes a shared VoiceSettings model and toolkit-neutral VoiceUiState/VoiceUiAction contract so the desktop settings UI and mobile in-game Voice panels can be implemented independently without forking protocol code. The host still executes control-channel and UDP actions, polls the socket, feeds real microphone PCM into the capture pipeline, schedules 20 ms playout, resolves world positions, spatializes/mixes PCM, handles reconnect policy and owns microphone permission, audio session, device capture and the in-game Voice panel. The Horizon integration snapshot under `integration/horizon/` is reference-only and is not compiled by this workspace.
 
 ## License
 
