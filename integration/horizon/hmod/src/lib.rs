@@ -64,6 +64,7 @@ impl Hooks for PlasmoVoiceMod {
     /// Draw the prototype Voice badge after the normal game GUI.
     fn gui_render_post(&self, host: &dyn ClientHost, event: &mut GuiRenderPostEvent<'_>) {
         if !host.playing() || event.gui_hidden {
+            *self.hud_button_rect.lock().unwrap() = [0.0; 4];
             return;
         }
 
