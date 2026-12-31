@@ -132,3 +132,19 @@ The public Cha0sCollective/Horizon 26.3 API sources inspected for this prototype
 - [ ] Two-way voice is verified with another client.
 
 A successful SDK CI run is not evidence that these host-level criteria pass.
+
+## Current implementation snapshot
+
+The repository now contains `integration/horizon/hmod/src/lib.rs`, a native-mod UI prototype using the 26.3 public mod API surface:
+
+- `gui_render_post` paints the Voice badge in the top-right HUD area.
+- `mouse_button_pre` hit-tests the badge rectangle using the host cursor and opens the mod screen on a primary pointer press.
+- `screen_render_post` draws a diagnostic Voice panel with Horizon's widget API.
+- Screen mouse press/release hooks route input to the widgets; the close action is applied on the next client tick.
+- F8 is retained as a desktop fallback.
+
+The microphone button only toggles a test flag. It does not start capture or transmit voice. Pointer-to-touch translation on Voxel iOS is not yet device-verified.
+
+A manual/push-triggered workflow, `.github/workflows/hmod-prototype.yml`, generates a native mod against a public Horizon 26.3 fork revision, runs `cargo horizon-mod check`, builds the `.hmod` and uploads it as an Actions artifact. This validates the public fork API only; it does not prove compatibility with Voxel's exact embedded engine revision.
+
+The next blockers are the exact Voxel Horizon/Mixins build pins and proof of a mod-facing UDP socket plus audio capture/playback API in that exact SDK. The public fork sources reviewed so far do not establish those two capabilities. Do not add an undocumented manifest permission or claim full voice networking until this is resolved.
