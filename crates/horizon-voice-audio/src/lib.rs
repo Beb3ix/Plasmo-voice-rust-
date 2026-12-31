@@ -377,6 +377,10 @@ impl JitterBuffer {
         self.next_sequence.is_some()
     }
 
+    pub fn end_sequence(&self) -> Option<i64> {
+        self.end_sequence
+    }
+
     /// Sequence number that the next playout slot will consume.
     pub fn next_sequence(&self) -> Option<i64> {
         self.next_sequence
