@@ -612,4 +612,23 @@ mod tests {
         assert_eq!(buffer.len(), 0);
         assert_eq!(buffer.pop_next(), PlayoutFrame::Waiting);
     }
+    
+    #[test]
+    fn jitter_buffer_drains_through_end_sequence_then_signals_end() {
+        let mut buffer = JitterBuffer::new(3, 8);
+        assert_eq!(buffer.insert(10, vec![10]), InsertResult::Inserted);
+        buffer.mark_end(11);
+        assert_eq!(buffer.pop_next(), PlayoutFrame::Packet(vec![10]));
+        assert_eq!(buffer.pop_next(), PlayoutFrame::Lost);
+        assert_eq!(buffer.pop_next(), PlayoutFrame::Ended);
+        assert_eq!(buffer.pop_next(), PlayoutFrame::Waiting);
+    }
+
+    #[test]
+    fn jitter_buffer_end_marker_can_finish_an_empty_stream() {
+        let mut buffer = JitterBuffer::default();
+        buffer.mark_end(0);
+        assert_eq!(buffer.pop_next(), PlayoutFrame::Ended);
+        assert_eq!(buffer.len(), 0);
+    }
 }
