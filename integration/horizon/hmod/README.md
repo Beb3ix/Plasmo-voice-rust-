@@ -20,9 +20,9 @@ Keep the generated `game`, `horizon` and `mixins` values. The workflow enables t
 - The `client_packet` hook reads the raw `plasmo:voice/v2` custom payload bytes before the game handles the play packet.
 - The portable `VoiceSession` handles the Plasmo control handshake. Replies are sent as standard `minecraft:custom_payload` play packets through Horizon's `send_packet` API.
 - A mod-scoped UDP socket opens only after the control session announces a voice endpoint.
-- The adapter sends Plasmo UDP Ping probes, validates incoming datagrams against the session secret and packet direction, and responds to server Ping/keepalive packets.
-- Incoming encrypted audio datagrams are decrypted and routed through `VoiceAudioRouter`, including per-source sequence/jitter handling and Opus/PCM decoding.
-- Decoded 48 kHz mono/stereo PCM is pushed into a Horizon `AudioStreamSource` in the game's Voice sound category.
+- The adapter sends Plasmo UDP Ping probes, validates incoming datagrams against the session secret and packet direction, responds to server Ping/keepalive packets, and reconnects after the 30-second hard keep-alive timeout (showing degraded status after 7 seconds).
+- Incoming encrypted audio datagrams are decrypted and routed through `VoiceAudioRouter`, including per-source sequence/jitter handling, missing-source metadata requests, and Opus/PCM decoding.
+- Decoded mono/stereo PCM at the server-negotiated sample rate is pushed into a Horizon `AudioStreamSource` in the game's Voice sound category.
 - Disconnects, UDP socket loss and source end/update events release or reset the associated receive state.
 
 ## Explicit limitations
@@ -30,6 +30,7 @@ Keep the generated `game`, `horizon` and `mixins` values. The workflow enables t
 - **Receive-only:** microphone transmit/uplink is not implemented. The pinned SDK exposes microphone types, but its `open_microphone_capture` backend returns `CaptureRefusal::Unavailable`.
 - **No positional mix yet:** streams currently use flat placement. Source position, direction, distance attenuation, and per-player volume controls are not yet mapped into Horizon's spatial audio API.
 - **No Voxel guarantee:** the SDK pin used in CI must be compared with the exact engine and Mod API revision embedded in Voxel. The iOS touch path and UI layout still need validation on-device.
+- **UDP endpoint fallback is incomplete:** if the server advertises an unspecified address such as `0.0.0.0`, this adapter cannot yet derive the Minecraft server hostname through the current mod API. The portable `UdpVoiceTransport` handles this when a host adapter supplies the fallback; HMOD currently requires a concrete address from Plasmo Voice.
 - **No end-to-end server certification yet:** a successful HMOD compile is not a successful live Paper + Plasmo Voice interoperability test. The complete TCP handshake, UDP path, codec compatibility and playback need testing against a real server.
 - **No IPA is produced by this workflow:** CI builds a Linux x86_64 HMOD package against the pinned public SDK. It does not build Horizon iOS, Voxel, or an iOS IPA.
 
