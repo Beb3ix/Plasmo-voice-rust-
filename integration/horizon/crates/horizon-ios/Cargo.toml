@@ -12,7 +12,7 @@ horizon-client-input = { path = "../horizon-client-input" }
 # CPAL selects CoreAudio on iOS. Keep this dependency target-scoped so no
 # desktop audio backend is part of the product build.
 [target.'cfg(target_os = "ios")'.dependencies]
-cpal = { version = "0.16", default-features = false, features = ["coreaudio"] }
+cpal = { version = "0.16", default-features = false }
 objc2 = "0.5.2"
 block2 = "0.5.1"
 objc2-foundation = { version = "0.2.2", features = ["NSString", "NSURL", "NSDictionary", "NSArray", "NSGeometry", "NSValue"] }
