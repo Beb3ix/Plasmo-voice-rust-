@@ -1,6 +1,6 @@
 # Host integration contract
 
-This workspace contains the portable protocol, session, UDP and audio-runtime pieces. A game client such as Horizon supplies the host services around them.
+This workspace contains the portable protocol, session, UDP and audio-runtime pieces. An iOS game client (Voxel or Horizon iOS) supplies the host services around them.
 
 ## 1. Start the voice session
 
@@ -46,12 +46,12 @@ When the transmit gate transitions from open to closed or capture stops:
 
 `VoiceTransmitGate` implements voice-disable, mute and push-to-talk gating. `VoiceCapturePipeline` performs resampling, 20 ms framing, Opus encoding, sequence assignment and encrypted UDP transmission. It does not open the microphone device.
 
-## Not implemented by this workspace
+## iOS host work still required
 
-- Horizon packet-event and socket API adapter.
+- Voxel and Horizon iOS packet-event and socket adapters for their exact embedded SDK revisions.
 - iOS microphone permission flow and physical-device capture backend.
-- Output device, spatial mixer, listener position and world/entity position resolution.
-- Voice activity detection, mute/deafen and push-to-talk UI, per-player volume and route changes.
+- iOS audio-session coordination, output route handling, spatial mixer and world/entity position resolution.
+- Touch PTT, mute/deafen UI, per-player volume and route-change handling.
 - Automatic reconnect/resynchronization and real Paper-server interoperability test.
 
 Do not treat passing Rust tests as proof of end-to-end Plasmo Voice compatibility. The acceptance test remains a real Paper server running the target Plasmo Voice 2.2.x plugin, with a reference client speaking and listening in both directions.
