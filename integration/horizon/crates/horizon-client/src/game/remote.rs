@@ -286,6 +286,8 @@ pub(super) struct Remote {
     pub(super) voice_aes_key: Option<Vec<u8>>,
     /// Sample rate negotiated in Plasmo Voice ConfigPacket.
     voice_sample_rate: u32,
+    /// Current server permission map from Config/ConfigPlayerInfo packets.
+    voice_permissions: std::collections::BTreeMap<String, bool>,
     /// UDP connection secret announced by the server.
     voice_secret: Option<[u8; 16]>,
     voice_tx_sequence: i64,
@@ -651,6 +653,7 @@ impl Game<'_> {
             voice_rsa: None,
             voice_aes_key: None,
             voice_sample_rate: 48_000,
+            voice_permissions: Default::default(),
             voice_secret: None,
             voice_tx_sequence: 0,
             voice_active_activation: None,
@@ -1370,6 +1373,7 @@ impl Game<'_> {
                             // this login; servers may send it before PlayerInfoRequest.
                             remote.voice_rsa = None;
                             remote.voice_aes_key = None;
+                            remote.voice_permissions.clear();
                             remote.voice_active_activation = None;
                             remote.voice_active_distance = 0;
                             remote.voice_active_stereo = false;
@@ -1431,6 +1435,7 @@ impl Game<'_> {
                             mtu_size,
                             codec_info,
                             encryption,
+                            permissions,
                             source_lines,
                             activations,
                             ..
@@ -1469,6 +1474,7 @@ impl Game<'_> {
                                 continue;
                             }
                             remote.voice_sample_rate = sample_rate;
+                            remote.voice_permissions = permissions;
                             if let Some(codec) = codec_info.as_ref()
                                 && codec.name != "opus"
                             {
@@ -1551,6 +1557,9 @@ impl Game<'_> {
                                     remote.voice_aes_key = None;
                                 }
                             }
+                        }
+                        Ok(horizon_voice_protocol::ControlPacket::ConfigPlayerInfo { permissions }) => {
+                            remote.voice_permissions = permissions;
                         }
                         Ok(horizon_voice_protocol::ControlPacket::PlayerList(players)) => {
                             remote.voice_players = players
