@@ -1,6 +1,9 @@
-# Plasmo Voice Rust
+# TAD Voice — iOS
 
-Native Rust client implementation of the **Plasmo Voice 2.2.x** protocol, intended to interoperate with unmodified Paper servers running the original Plasmo Voice plugin.
+Native Rust voice client for iOS, implementing the **Plasmo Voice 2.2.x** protocol and designed to interoperate with unmodified Paper servers running the original Plasmo Voice plugin.
+
+**Project team:** TAD (The Axioma Dev)  
+**Developers:** Beb3ix and Devyko
 
 This repository targets **iOS only**. The supported integration targets are Voxel for iOS and Horizon for iOS; desktop/Windows/macOS/Linux clients are explicitly out of scope. The protocol/runtime crates remain portable Rust so they can be tested on development machines, but product features, audio I/O, permissions, lifecycle and touch UI are implemented and validated for iOS.
 
@@ -61,6 +64,13 @@ The target is the original Plasmo Voice 2.2.x server protocol on Paper. No serve
 
 The portable runtime now joins control negotiation, UDP socket-open/Ping readiness, keep-alive and per-source receive playout. plasmo-voice-sdk exposes a shared VoiceSettings model and toolkit-neutral VoiceUiState/VoiceUiAction contract so the desktop settings UI and mobile in-game Voice panels can be implemented independently without forking protocol code. The host still executes control-channel and UDP actions, polls the socket, feeds real microphone PCM into the capture pipeline, schedules 20 ms playout, resolves world positions, spatializes/mixes PCM, handles reconnect policy and owns microphone permission, audio session, device capture and the in-game Voice panel. The Horizon integration snapshot under `integration/horizon/` is reference-only and is not compiled by this workspace.
 
-## License
+## Developers
 
-MIT. See [LICENSE](LICENSE).
+This project is developed by **TAD (The Axioma Dev)**:
+
+- **Beb3ix** — developer
+- **Devyko** — developer
+
+## License and third-party notices
+
+The original project code is licensed under MIT; see [LICENSE](LICENSE). Some incorporated components retain their own license terms. Their copyright and license notices are preserved in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
