@@ -19,7 +19,10 @@ pub use horizon_voice_runtime::{
 pub use horizon_voice_session::{SessionAction, SessionError, VoiceSession, VoiceSessionState};
 pub use horizon_voice_udp::{UdpEvent, UdpHealth, UdpTransportError, UdpVoiceTransport};
 
-/// Embedded project provenance and developer attribution.\npub mod identity;\n\nmod settings;
+/// Embedded project provenance and developer attribution.
+pub mod identity;
+
+mod settings;
 
 pub use settings::{HostPlatform, apply_settings_action};
 
