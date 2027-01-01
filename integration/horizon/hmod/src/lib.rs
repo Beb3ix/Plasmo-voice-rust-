@@ -89,10 +89,7 @@ fn source_world_position(
             host.entity_position(entity)
         }
         VoiceSourceExtra::Player(player) => {
-            let info = host.client_session().client_player_infos()?
-                .into_iter()
-                .find(|entry| entry.player.uuid == u128::from_be_bytes(player.uuid))?;
-            let entity = host.entity(info.player.uuid as u32)?;
+            let entity = host.entity_by_uuid(u128::from_be_bytes(player.uuid))?;
             host.entity_position(entity)
         }
         VoiceSourceExtra::Direct {
