@@ -146,7 +146,7 @@ impl SourceStream {
             info,
             decoder,
             format,
-            jitter: JitterBuffer::new(3, 32),
+            jitter: JitterBuffer::new(3, 100),
             distance: 0,
             source_state,
         })
