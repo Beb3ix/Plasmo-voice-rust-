@@ -60,6 +60,7 @@ struct VoiceClientState {
     udp_socket: Option<Arc<dyn UdpDatagramSocket>>,
     udp_confirmed: bool,
     last_keep_alive_ms: Option<i64>,
+    last_socket_open_attempt_ms: Option<i64>,
     last_probe_ms: Option<i64>,
     last_playout_ms: Option<i64>,
     streams: HashMap<[u8; 16], ActiveAudioStream>,
@@ -77,6 +78,7 @@ impl Default for VoiceClientState {
             udp_socket: None,
             udp_confirmed: false,
             last_keep_alive_ms: None,
+            last_socket_open_attempt_ms: None,
             last_probe_ms: None,
             last_playout_ms: None,
             streams: HashMap::new(),
@@ -102,6 +104,7 @@ impl VoiceClientState {
         self.session.disconnect();
         self.udp_confirmed = false;
         self.last_keep_alive_ms = None;
+        self.last_socket_open_attempt_ms = None;
         self.last_probe_ms = None;
         self.last_playout_ms = None;
         self.last_error = None;
@@ -298,6 +301,14 @@ impl PlasmoVoiceMod {
         if voice.session.udp_endpoint().is_none() || voice.udp_socket.is_some() {
             return;
         }
+        if voice.last_socket_open_attempt_ms.is_some_and(|last| {
+            timestamp_ms.saturating_sub(last) < UDP_PROBE_INTERVAL_MS
+        }) {
+            return;
+        }
+        // Throttle failures: an unavailable Horizon socket must not be retried
+        // on every game tick (20+ attempts per second).
+        voice.last_socket_open_attempt_ms = Some(timestamp_ms);
 
         match host.open_udp_socket() {
             Ok(socket) => {
@@ -308,6 +319,7 @@ impl PlasmoVoiceMod {
                 }
                 voice.udp_socket = Some(socket);
                 voice.udp_confirmed = false;
+                voice.last_keep_alive_ms = None;
                 voice.last_probe_ms = None;
                 voice.last_playout_ms = Some(timestamp_ms);
                 voice.last_error = None;
@@ -474,7 +486,16 @@ impl PlasmoVoiceMod {
 
         voice.last_playout_ms = Some(next_playout);
         let active_sources = voice.audio.source_ids().copied().collect::<HashSet<_>>();
-        voice.streams.retain(|source_id, _| active_sources.contains(source_id));
+        let stale_streams = voice.streams.keys()
+            .filter(|source_id| !active_sources.contains(*source_id))
+            .copied()
+            .collect::<Vec<_>>();
+        for source_id in stale_streams {
+            if let Some(stream) = voice.streams.remove(&source_id) {
+                stream.stream.stop();
+            }
+            voice.stream_errors.remove(&source_id);
+        }
     }
 }
 
@@ -591,6 +612,7 @@ impl Hooks for PlasmoVoiceMod {
                     }
                     voice.udp_confirmed = false;
                     voice.last_keep_alive_ms = None;
+                    voice.last_socket_open_attempt_ms = None;
                     voice.last_probe_ms = None;
                     voice.last_playout_ms = Some(timestamp_ms);
                 }
