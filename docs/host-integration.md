@@ -28,7 +28,7 @@ Create and resolve the socket on a network worker, not on the render/game thread
 
 Every 20 ms, collect the active source IDs and call `runtime.next_playout(&source_id)` for each:
 
-- `Frame(frame)`: pass interleaved 48 kHz f32 PCM to the host mixer. `channels`, `distance` and `source_state` accompany the PCM; the host supplies world positions, attenuation, panning and per-player volume.
+- `Frame(frame)`: pass interleaved f32 PCM to the host mixer using `frame.sample_rate` and `frame.channels`. The negotiated rate is not guaranteed to be 48 kHz; the host mixer should resample to its device/output rate. `distance` and `source_state` accompany the PCM; the host supplies world positions, attenuation, panning and per-player volume.
 - `Ended { source_id }`: stop that source's output channel.
 - `None`: the jitter buffer is waiting for its prebuffer or for a later sequence to prove packet loss.
 
@@ -44,7 +44,7 @@ When the transmit gate transitions from open to closed or capture stops:
 2. Send `runtime.session().player_state_payload(voice_disabled, microphone_muted)` as appropriate.
 3. Stop the device capture stream immediately on mute, disconnect, interruption or permission revocation.
 
-`VoiceTransmitGate` implements voice-disable, mute and push-to-talk gating. `VoiceCapturePipeline` performs resampling, 20 ms framing, Opus encoding, sequence assignment and encrypted UDP transmission. It does not open the microphone device.
+`VoiceTransmitGate` implements voice-disable, mute and push-to-talk gating. `VoiceCapturePipeline` performs resampling, 20 ms framing, Opus encoding, sequence assignment and encrypted UDP transmission. Use `VoiceCapturePipeline::new_with_format` with `AudioFormat::new(config.sample_rate)` to match the server-negotiated capture rate. It does not open the microphone device.
 
 ## Not implemented by this workspace
 
