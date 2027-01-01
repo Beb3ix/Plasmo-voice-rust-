@@ -24,8 +24,8 @@ pub const MAX_CHANNELS: u8 = 2;
 /// Upstream computes frame size as `(sample_rate / 1000) * 20`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AudioFormat {
-    pub sample_rate: u32,
-    pub frame_samples: usize,
+    sample_rate: u32,
+    frame_samples: usize,
 }
 
 impl AudioFormat {
@@ -39,6 +39,9 @@ impl AudioFormat {
         }
         Ok(Self { sample_rate, frame_samples })
     }
+
+    pub fn sample_rate(self) -> u32 { self.sample_rate }
+    pub fn frame_samples(self) -> usize { self.frame_samples }
 }
 
 impl Default for AudioFormat {
@@ -66,7 +69,7 @@ impl std::fmt::Display for AudioError {
                 write!(f, "unsupported voice channel count: {channels}")
             }
             Self::InvalidSampleRate(rate) => {
-                write!(f, "unsupported microphone sample rate: {rate} Hz")
+                write!(f, "unsupported audio sample rate: {rate} Hz")
             }
             Self::InvalidPcmLength { expected, actual } => {
                 write!(
@@ -214,8 +217,8 @@ pub enum VoiceSourceDecoder {
 }
 
 impl VoiceSourceDecoder {
-    /// codec_name=None selects raw PCM; only Opus is currently supported
-    /// when a codec descriptor is present.
+    /// codec_name=None selects raw PCM. The upstream codec registry uses
+    /// case-sensitive names; `opus` is currently the supported named codec.
     pub fn new(channels: u8, codec_name: Option<&str>) -> Result<Self, AudioError> {
         Self::new_with_format(channels, codec_name, AudioFormat::default())
     }
@@ -227,7 +230,7 @@ impl VoiceSourceDecoder {
     ) -> Result<Self, AudioError> {
         let channels = validate_channels(channels)?;
         match codec_name {
-            Some(name) if name.eq_ignore_ascii_case("opus") => {
+            Some("opus") => {
                 Ok(Self::Opus(VoiceDecoder::new_with_format(channels as u8, format)?))
             }
             Some(name) => Err(AudioError::UnsupportedCodec(name.to_owned())),
@@ -259,7 +262,14 @@ impl VoiceSourceDecoder {
     /// Decode one negotiated 20 ms source frame. None invokes Opus PLC or silence for PCM.
     pub fn decode_20ms(&mut self, packet: Option<&[u8]>) -> Result<Vec<f32>, AudioError> {
         match self {
-            Self::Opus(decoder) => decoder.decode_20ms(packet),
+            Self::Opus(decoder) => {
+                // Upstream only invokes Opus PLC for mono sources; stereo gaps are silent.
+                if packet.is_none() && decoder.channels() == 2 {
+                    Ok(vec![0.0; decoder.frame_samples() * 2])
+                } else {
+                    decoder.decode_20ms(packet)
+                }
+            }
             Self::RawPcm { channels, format } => match packet {
                 None => Ok(vec![0.0; format.frame_samples * *channels]),
                 Some(bytes) => {
@@ -672,7 +682,7 @@ mod tests {
 
     #[test]
     fn source_decoder_selects_opus_and_rejects_unknown_codecs() {
-        let mut opus = VoiceSourceDecoder::new(1, Some("OpUs")).unwrap();
+        let mut opus = VoiceSourceDecoder::new(1, Some("opus")).unwrap();
         let mut encoder = VoiceEncoder::new(1).unwrap();
         let packet = encoder.encode_20ms(&vec![0; FRAME_SAMPLES]).unwrap();
         assert_eq!(opus.decode_20ms(Some(&packet)).unwrap().len(), FRAME_SAMPLES);
@@ -680,6 +690,13 @@ mod tests {
             VoiceSourceDecoder::new(1, Some("speex")),
             Err(AudioError::UnsupportedCodec(ref codec)) if codec == "speex"
         ));
+        assert!(matches!(
+            VoiceSourceDecoder::new(1, Some("Opus")),
+            Err(AudioError::UnsupportedCodec(ref codec)) if codec == "Opus"
+        ));
+
+        let mut stereo = VoiceSourceDecoder::new(2, Some("opus")).unwrap();
+        assert_eq!(stereo.decode_20ms(None).unwrap(), vec![0.0; FRAME_SAMPLES * 2]);
     }
 
     #[test]
