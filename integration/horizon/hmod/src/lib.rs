@@ -20,7 +20,7 @@ use mod_api::{
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const PANEL_ID: &str = "plasmo_voice";
@@ -29,6 +29,10 @@ const UDP_PROBE_INTERVAL_MS: i64 = 1_000;
 const UDP_SOFT_TIMEOUT_MS: i64 = 7_000;
 const UDP_HARD_TIMEOUT_MS: i64 = 30_000;
 const AUDIO_FRAME_INTERVAL_MS: i64 = 20;
+
+fn lock_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 struct VoicePanel {
     size: [f32; 2],
@@ -151,7 +155,7 @@ impl PlasmoVoiceMod {
             if id == panel.close {
                 self.close_requested.store(true, Ordering::Relaxed);
             } else if id == panel.toggle_voice || id == panel.toggle_deafen {
-                let mut voice = self.voice.lock().unwrap();
+                let mut voice = lock_recover(&self.voice);
                 if id == panel.toggle_voice {
                     voice.receive_enabled = !voice.receive_enabled;
                 } else {
@@ -239,7 +243,7 @@ fn pcm_f32_to_i16(samples: &[f32]) -> Vec<i16> {
 
 impl PlasmoVoiceMod {
     fn handle_control_packet(&self, packet: ControlPacket, timestamp_ms: i64) {
-        let mut voice = self.voice.lock().unwrap();
+        let mut voice = lock_recover(&self.voice);
 
         // Replace a stale output stream immediately when SourceInfo changes its
         // channel layout. The portable router independently resets its decoder
@@ -266,7 +270,7 @@ impl PlasmoVoiceMod {
     }
 
     fn handle_udp_datagram(&self, source: String, bytes: Vec<u8>, timestamp_ms: i64) {
-        let mut voice = self.voice.lock().unwrap();
+        let mut voice = lock_recover(&self.voice);
         let Some((_, _, secret)) = voice.session.udp_endpoint() else {
             self.udp_datagrams_rejected.fetch_add(1, Ordering::Relaxed);
             return;
@@ -330,7 +334,7 @@ impl PlasmoVoiceMod {
     }
 
     fn open_udp_socket_if_needed(&self, host: &mut dyn ClientHost, timestamp_ms: i64) {
-        let mut voice = self.voice.lock().unwrap();
+        let mut voice = lock_recover(&self.voice);
         if voice.session.udp_endpoint().is_none() || voice.udp_socket.is_some() {
             return;
         }
@@ -362,7 +366,7 @@ impl PlasmoVoiceMod {
     }
 
     fn tick_udp(&self, timestamp_ms: i64) {
-        let mut voice = self.voice.lock().unwrap();
+        let mut voice = lock_recover(&self.voice);
         let Some(socket) = voice.udp_socket.as_ref().cloned() else {
             return;
         };
@@ -376,6 +380,7 @@ impl PlasmoVoiceMod {
             for (_, stream) in voice.streams.drain() {
                 stream.stream.stop();
             }
+            voice.stream_errors.clear();
             if let Err(error) = voice.audio.reset_streams() {
                 voice.set_error(format!("audio router reset after UDP loss failed: {error}"));
             }
@@ -441,7 +446,7 @@ impl PlasmoVoiceMod {
     }
 
     fn tick_playout(&self, host: &mut dyn ClientHost, timestamp_ms: i64) {
-        let mut voice = self.voice.lock().unwrap();
+        let mut voice = lock_recover(&self.voice);
         if voice.session.state() != VoiceSessionState::Ready {
             return;
         }
@@ -513,6 +518,9 @@ impl PlasmoVoiceMod {
                             stream.stream.stop();
                         }
                         voice.stream_errors.remove(&source_id);
+                        // SourceAudioEnd is terminal for this source instance.
+                        // Remove decoder, jitter, pending metadata and mute state.
+                        voice.audio.remove_source(&source_id);
                     }
                     Ok(None) => {}
                     Err(error) => voice.set_error(format!("voice playout failed: {error}")),
@@ -544,14 +552,14 @@ impl Hooks for PlasmoVoiceMod {
 
     fn gui_render_post(&self, host: &dyn ClientHost, event: &mut GuiRenderPostEvent<'_>) {
         if !host.playing() || event.gui_hidden {
-            *self.hud_button_rect.lock().unwrap() = [0.0; 4];
+            *lock_recover(&self.hud_button_rect) = [0.0; 4];
             return;
         }
 
         let [width, _height] = event.batch.size();
         let x = (width - 112.0).max(8.0);
         let y = 12.0;
-        *self.hud_button_rect.lock().unwrap() = [x, y, 104.0, 24.0];
+        *lock_recover(&self.hud_button_rect) = [x, y, 104.0, 24.0];
         event.batch.fill([x, y, 104.0, 24.0], 0xD91A2030);
         event.batch.fill([x, y, 3.0, 24.0], 0xFF65D7A0);
         event.batch.text("VOICE", [x + 12.0, y + 5.0], 0xFFFFFFFF, true);
@@ -568,9 +576,9 @@ impl Hooks for PlasmoVoiceMod {
         }
 
         let [x, y] = host.cursor();
-        let [left, top, width, height] = *self.hud_button_rect.lock().unwrap();
+        let [left, top, width, height] = *lock_recover(&self.hud_button_rect);
         if (left..=left + width).contains(&x) && (top..=top + height).contains(&y) {
-            *self.panel.lock().unwrap() = None;
+            *lock_recover(&self.panel) = None;
             host.mod_screen_open(PANEL_ID);
             return Flow::Cancel;
         }
@@ -579,7 +587,7 @@ impl Hooks for PlasmoVoiceMod {
 
     fn input_key(&self, host: &mut dyn ClientHost, event: &mut InputKeyEvent<'_>) {
         if event.action == KeyAction::Press && event.key == "key.keyboard.f8" && host.playing() {
-            *self.panel.lock().unwrap() = None;
+            *lock_recover(&self.panel) = None;
             host.mod_screen_open(PANEL_ID);
         }
     }
@@ -597,7 +605,7 @@ impl Hooks for PlasmoVoiceMod {
 
         let timestamp_ms = now_ms();
         let actions = {
-            let mut voice = self.voice.lock().unwrap();
+            let mut voice = lock_recover(&self.voice);
             if voice.session.state() == VoiceSessionState::Disconnected {
                 voice.session.begin();
                 voice.last_error = None;
@@ -619,11 +627,11 @@ impl Hooks for PlasmoVoiceMod {
             match action {
                 SessionAction::SendControlPayload(bytes) => {
                     if let Err(error) = send_control_payload(host, bytes) {
-                        self.voice.lock().unwrap().set_error(error);
+                        lock_recover(&self.voice).set_error(error);
                     }
                 }
                 SessionAction::OpenUdp { .. } => {
-                    let mut voice = self.voice.lock().unwrap();
+                    let mut voice = lock_recover(&self.voice);
                     if let Some(socket) = voice.udp_socket.take() {
                         socket.close();
                     }
@@ -653,7 +661,7 @@ impl Hooks for PlasmoVoiceMod {
                     voice.last_playout_ms = Some(timestamp_ms);
                 }
                 SessionAction::Configured => {
-                    let mut voice = self.voice.lock().unwrap();
+                    let mut voice = lock_recover(&self.voice);
                     let sample_rate = voice.session.negotiated_config()
                         .map(|config| config.sample_rate);
                     match sample_rate.and_then(|rate| AudioFormat::new(rate).ok()) {
@@ -684,7 +692,7 @@ impl Hooks for PlasmoVoiceMod {
 
         let timestamp_ms = now_ms();
         if host.server_connection_type().is_none() {
-            let mut voice = self.voice.lock().unwrap();
+            let mut voice = lock_recover(&self.voice);
             if voice.session.state() != VoiceSessionState::Disconnected
                 || voice.udp_socket.is_some()
                 || !voice.streams.is_empty()
@@ -695,7 +703,7 @@ impl Hooks for PlasmoVoiceMod {
         }
 
         {
-            let mut voice = self.voice.lock().unwrap();
+            let mut voice = lock_recover(&self.voice);
             if voice.session.state() == VoiceSessionState::Disconnected {
                 voice.session.begin();
                 voice.last_playout_ms = Some(timestamp_ms);
@@ -706,12 +714,12 @@ impl Hooks for PlasmoVoiceMod {
         self.tick_udp(timestamp_ms);
 
         let pending_control = {
-            let mut voice = self.voice.lock().unwrap();
+            let mut voice = lock_recover(&self.voice);
             voice.pending_control_payloads.drain(..).collect::<Vec<_>>()
         };
         for payload in pending_control {
             if let Err(error) = send_control_payload(host, payload) {
-                self.voice.lock().unwrap().set_error(error);
+                lock_recover(&self.voice).set_error(error);
             }
         }
 
@@ -738,13 +746,13 @@ impl Hooks for PlasmoVoiceMod {
             false,
         );
 
-        let mut panel = self.panel.lock().unwrap();
+        let mut panel = lock_recover(&self.panel);
         if panel.as_ref().map_or(true, |current| current.size != [width, height]) {
             *panel = Some(VoicePanel::new(width, height, panel_top));
         }
         let panel = panel.as_mut().expect("panel was initialized");
 
-        let voice = self.voice.lock().unwrap();
+        let voice = lock_recover(&self.voice);
         event.draw.text(
             "Microphone: unavailable (SDK backend missing)",
             [panel_left + 14.0, panel_top + 58.0],
@@ -826,7 +834,7 @@ impl Hooks for PlasmoVoiceMod {
         }
 
         let (at, button, modifiers) = (event.screen.mouse, event.button, event.modifiers);
-        let mut panel = self.panel.lock().unwrap();
+        let mut panel = lock_recover(&self.panel);
         let Some(panel) = panel.as_mut() else {
             return Flow::Continue;
         };
@@ -843,7 +851,7 @@ impl Hooks for PlasmoVoiceMod {
         if host.mod_screen() != Some(PANEL_ID) {
             return Flow::Continue;
         }
-        let mut panel = self.panel.lock().unwrap();
+        let mut panel = lock_recover(&self.panel);
         let Some(panel) = panel.as_mut() else {
             return Flow::Continue;
         };
