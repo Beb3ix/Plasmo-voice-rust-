@@ -1009,6 +1009,34 @@ mod tests {
     }
 
     #[test]
+    fn router_uses_negotiated_format_and_keeps_old_format_on_failed_reconfigure() {
+        let mut router = VoiceAudioRouter::new();
+        let source_id = [0x33; 16];
+        router.register_source(source_info(source_id, false, [0x44; 16]), 0).unwrap();
+
+        let format = AudioFormat::new(24_000).unwrap();
+        router.set_audio_format(format).unwrap();
+        assert_eq!(router.audio_format(), format);
+
+        // A server rate that Opus does not support must not partially mutate streams.
+        let unsupported_opus_format = AudioFormat::new(44_100).unwrap();
+        assert!(router.set_audio_format(unsupported_opus_format).is_err());
+        assert_eq!(router.audio_format(), format);
+
+        let mut encoder = VoiceEncoder::new_with_format(1, format).unwrap();
+        let packet = encoder.encode_20ms(&vec![0; format.frame_samples()]).unwrap();
+        for sequence in 1..=3 {
+            router.push_datagram(&source_packet(source_id, sequence, packet.clone()), 100 + sequence).unwrap();
+        }
+
+        let Some(VoicePlayout::Frame(frame)) = router.next_playout(&source_id).unwrap() else {
+            panic!("expected decoded frame at negotiated sample rate");
+        };
+        assert_eq!(frame.sample_rate, 24_000);
+        assert_eq!(frame.pcm.len(), 480);
+    }
+
+    #[test]
     fn routes_decrypted_source_audio_through_per_source_opus_decoder() {
         let mut router = VoiceAudioRouter::new();
         let source_id = [0x33; 16];
