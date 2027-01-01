@@ -18,3 +18,24 @@ pub fn record() -> &'static str {
     std::str::from_utf8(&TAD_VOICE_PROVENANCE[..TAD_VOICE_PROVENANCE.len() - 1])
         .expect("TAD Voice provenance record must remain UTF-8")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provenance_record_identifies_project_developers_and_upstream() {
+        let value = record();
+        assert!(value.contains("project=TAD Voice"));
+        assert!(value.contains("organization=TAD (The Axioma Dev)"));
+        assert!(value.contains("developers=Beb3ix,Devyko"));
+        assert!(value.contains("upstream=Earshot-v2.2.0"));
+        assert!(value.contains("protocol=Plasmo-Voice"));
+        assert!(value.contains("target=iOS"));
+    }
+
+    #[test]
+    fn provenance_record_is_nul_terminated() {
+        assert_eq!(TAD_VOICE_PROVENANCE.last(), Some(&0));
+    }
+}
