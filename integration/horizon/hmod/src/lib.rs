@@ -267,6 +267,11 @@ struct PlasmoVoiceMod {
     udp_datagrams_received: AtomicUsize,
     udp_datagrams_rejected: AtomicUsize,
     audio_frames_played: AtomicUsize,
+    load_logged: AtomicBool,
+    hud_logged: AtomicBool,
+    tick_logged: AtomicBool,
+    packet_logged: AtomicBool,
+    screen_logged: AtomicBool,
 }
 
 impl PlasmoVoiceMod {
@@ -726,9 +731,23 @@ impl Hooks for PlasmoVoiceMod {
     /// This client adapter observes Plasmo packets with the client_packet hook.
     /// It sends replies as vanilla custom-payload play packets; the raw registrar
     /// is a server-side facility and is not used for client-originated sends.
-    fn register(&self, _: &mut dyn Registrar, _: &RegistrationContext) {}
+    fn register(&self, _: &mut dyn Registrar, _: &RegistrationContext) {
+        log::info!(
+            target: "plasmo_voice::diagnostics",
+            "PVHMOD_DIAG LOAD mod=plasmo_voice version={} marker=PVHMOD-2027-01",
+            env!("CARGO_PKG_VERSION")
+        );
+    }
 
     fn gui_render_post(&self, host: &dyn ClientHost, event: &mut GuiRenderPostEvent<'_>) {
+        if !self.hud_logged.swap(true, Ordering::Relaxed) {
+            log::info!(
+                target: "plasmo_voice::diagnostics",
+                "PVHMOD_DIAG HUD_HOOK playing={} gui_hidden={}",
+                host.playing(),
+                event.gui_hidden
+            );
+        }
         if !host.playing() || event.gui_hidden {
             *lock_recover(&self.hud_button_rect) = [0.0; 4];
             return;
@@ -774,6 +793,9 @@ impl Hooks for PlasmoVoiceMod {
 
     /// The hook exposes raw custom-payload bytes before vanilla handles the play packet.
     fn client_packet(&self, host: &mut dyn ClientHost, event: &mut ClientPacketEvent<'_>) {
+        if !self.packet_logged.swap(true, Ordering::Relaxed) {
+            log::info!(target: "plasmo_voice::diagnostics", "PVHMOD_DIAG CLIENT_PACKET_HOOK first_packet=true");
+        }
         let Some(payload) = event.packet.custom_payload.as_ref() else {
             return;
         };
@@ -781,7 +803,9 @@ impl Hooks for PlasmoVoiceMod {
         if payload.channel != CONTROL_CHANNEL {
             return;
         }
-        self.plasmo_payloads_received.fetch_add(1, Ordering::Relaxed);
+        if self.plasmo_payloads_received.fetch_add(1, Ordering::Relaxed) == 0 {
+            log::info!(target: "plasmo_voice::diagnostics", "PVHMOD_DIAG PLASMO_CHANNEL_SEEN channel={}", CONTROL_CHANNEL);
+        }
 
         let timestamp_ms = now_ms();
         let actions = {
@@ -866,6 +890,13 @@ impl Hooks for PlasmoVoiceMod {
     }
 
     fn client_tick_pre(&self, host: &mut dyn ClientHost, _: &mut ClientTickPreEvent) {
+        if !self.tick_logged.swap(true, Ordering::Relaxed) {
+            log::info!(
+                target: "plasmo_voice::diagnostics",
+                "PVHMOD_DIAG CLIENT_TICK_HOOK server_connected={}",
+                host.server_connection_type().is_some()
+            );
+        }
         if self.close_requested.swap(false, Ordering::Relaxed) {
             host.mod_screen_close(PANEL_ID);
         }
@@ -908,6 +939,13 @@ impl Hooks for PlasmoVoiceMod {
     }
 
     fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
+        if !self.screen_logged.swap(true, Ordering::Relaxed) {
+            log::info!(
+                target: "plasmo_voice::diagnostics",
+                "PVHMOD_DIAG SCREEN_RENDER_HOOK screen={:?}",
+                host.mod_screen()
+            );
+        }
         if host.mod_screen() != Some(PANEL_ID) {
             return;
         }
