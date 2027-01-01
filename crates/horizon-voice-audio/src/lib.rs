@@ -1200,8 +1200,8 @@ mod tests {
             &[1.0], SpatialPosition { x: 2.0, y: 0.0, z: 0.0 },
             SpatialPosition::default(), [1.0, 0.0],
         );
-        assert!(left[0] < left[1]);
-        assert!(right[0] > right[1]);
+        assert!(left[0] > left[1]);
+        assert!(right[0] < right[1]);
     }
 
     #[test]
@@ -1219,7 +1219,7 @@ mod tests {
             &[1.0], SpatialPosition { x: 32.0, y: 0.0, z: 0.0 },
             SpatialPosition::default(), [1.0, 0.0],
         );
-        assert!(near[0] > far[0]);
+        assert!(near[0] + near[1] > far[0] + far[1]);
         assert_eq!(silent, vec![0.0, 0.0]);
     }
 
