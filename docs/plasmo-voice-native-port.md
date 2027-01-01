@@ -28,6 +28,7 @@ Conclusion: a Native HMOD is a technically valid transport layer for receive-sid
 - Minecraft custom payloads carry the TCP control packets. The protocol packet registry assigns stable packet IDs; the client sends and receives typed packets over the existing Minecraft connection.
 - The UDP packet header is: 32-bit magic `0x4e9004e9`, 8-bit packet type, 16-byte connection secret UUID, and 64-bit timestamp, followed by the packet payload.
 - The server sends a connection packet containing the UDP secret, host and port. The client then opens UDP to that endpoint.
+- TCP packet ID 4 (`ConfigPlayerInfo`) updates the permission map independently of full packet ID 3 (`Config`). Its payload is a safe-int count followed by Java UTF permission names and boolean values. The native client must replace its stored permission map on this event.
 - The client creates an RSA-2048 key pair for the control-channel handshake. The server's config packet may contain encryption metadata; the client decrypts its key material with the RSA private key and initializes the named encryption algorithm.
 - Audio packets carry a sequence number, a length-prefixed encoded frame, and source/activation metadata. Client-to-server audio uses activation UUID, distance and stereo flag.
 - `CaptureInfo` supplies the audio sample rate. `VoiceInfo.getFrameSize()` computes samples per channel as `(sampleRate / 1000) * 20`; at the common 48 kHz setting this is 960 samples. A source with `decoderInfo = null` carries signed 16-bit little-endian PCM; a source with `decoderInfo.name = "opus"` is decoded with Opus using the negotiated sample rate, channel count and frame size. The current documented encrypted audio path uses AES.
@@ -54,7 +55,7 @@ The new `horizon-voice-session` crate separates protocol negotiation from Horizo
 - `Configured` signals that the AES key and server voice parameters have been negotiated.
 - `ControlEvent` forwards player/source/activation/source-line metadata to the host's game model.
 
-The host reports socket creation with `mark_udp_socket_open`, then reports the first valid server Ping with `mark_udp_connected`; loss resets both with `mark_udp_disconnected`. The session reaches `Ready` only after ConfigPacket, an open socket and a completed Ping handshake. Audio helpers validate the datagram secret and encrypt/decrypt only the audio-frame payload. The host still owns socket polling, reconnect policy, microphone devices, 20 ms scheduling and spatial playback.
+The host reports socket creation with `mark_udp_socket_open`, then reports the first valid server Ping with `mark_udp_connected`; loss resets both with `mark_udp_disconnected`. The session reaches `Ready` only after ConfigPacket, an open socket and a completed Ping handshake. Audio helpers validate the datagram secret and encrypt/decrypt only the audio-frame payload. The host still owns socket polling, reconnect policy, microphone devices, 20 ms scheduling and spatial playback. Incremental `ConfigPlayerInfo` events are forwarded to the host separately from full `Configured` events.
 
 ## Current portable workspace runtime
 
@@ -155,5 +156,6 @@ This is the first UI slice, not the finished settings page. Push-to-talk, mute/d
 - The protocol crate implements AES-128/192/256-CBC with Java-compatible PKCS5 padding for the **audio frame bytes only**. Each encrypted frame carries a fresh random 16-byte IV prefix; the UDP packet header and source/activation metadata remain in plaintext.
 - Added encrypted UDP transport methods and tests for the IV prefix, random IV uniqueness, all supported key sizes, invalid ciphertext/padding, and exact wire placement.
 - Added full ConfigPacket decoding and tests for source lines, activation settings, permission maps, PlayerIconConfig and legacy configs without the icon extension.
+- Added separate ConfigPlayerInfo (TCP packet ID 4) decoding, host forwarding and permission-map replacement in the Horizon snapshot.
 - The standalone workspace CI checks run `cargo test --workspace` and Clippy. The integration snapshot is not part of that workspace and is not compiled by those checks.
 - No physical iPhone build or Paper + Plasmo Voice 2.2.2 interoperability run has been completed.
