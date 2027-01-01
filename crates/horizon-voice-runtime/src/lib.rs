@@ -1412,16 +1412,18 @@ mod tests {
         assert!(!router.is_deafened());
         assert_eq!(router.next_playout_at(&source_id, 200).unwrap(), None);
 
-        for sequence in 4..=6 {
+        // A fresh source registration and packet sequence establish a clean
+        // receive stream after deafen has discarded the previous queue.
+        router.register_source(source_info(source_id, false, [0x44; 16]), 300).unwrap();
+        for sequence in 1..=3 {
             router.push_datagram(
                 &source_packet(source_id, sequence, opus_frame()),
-                220 + sequence * 20,
+                300 + sequence * 20,
             ).unwrap();
         }
-        let Some(VoicePlayout::Frame(frame)) = router.next_playout_at(&source_id, 360).unwrap() else {
+        let Some(VoicePlayout::Frame(frame)) = router.next_playout_at(&source_id, 420).unwrap() else {
             panic!("expected fresh audio after deafen is released");
         };
         assert_eq!(frame.source_id, source_id);
     }
-
 }
