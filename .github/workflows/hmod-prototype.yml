@@ -25,7 +25,15 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Cache Horizon mod tool
+        id: horizon-mod-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-horizon-mod
+          key: cargo-horizon-mod-${{ runner.os }}-b7fad5b4222906033b3a3621924169e9256b1eee
+
       - name: Install Horizon mod tool
+        if: steps.horizon-mod-cache.outputs.cache-hit != 'true'
         run: cargo install --locked --git https://github.com/Cha0sCollective/Horizon --rev b7fad5b4222906033b3a3621924169e9256b1eee cargo-horizon-mod
 
       - name: Generate native mod against published signed Horizon SDK
