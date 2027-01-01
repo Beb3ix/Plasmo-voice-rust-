@@ -30,7 +30,7 @@ Conclusion: a Native HMOD is a technically valid transport layer for receive-sid
 - The server sends a connection packet containing the UDP secret, host and port. The client then opens UDP to that endpoint.
 - The client creates an RSA-2048 key pair for the control-channel handshake. The server's config packet may contain encryption metadata; the client decrypts its key material with the RSA private key and initializes the named encryption algorithm.
 - Audio packets carry a sequence number, a length-prefixed encoded frame, and source/activation metadata. Client-to-server audio uses activation UUID, distance and stereo flag.
-- Plasmo Voice's documented audio frame is 20 ms at 48 kHz, 16-bit PCM (960 mono samples), encoded with Opus. The current documented encrypted audio path uses AES.
+- `CaptureInfo` supplies the audio sample rate. `VoiceInfo.getFrameSize()` computes samples per channel as `(sampleRate / 1000) * 20`; at the common 48 kHz setting this is 960 samples. A source with `decoderInfo = null` carries signed 16-bit little-endian PCM; a source with `decoderInfo.name = "opus"` is decoded with Opus using the negotiated sample rate, channel count and frame size. The current documented encrypted audio path uses AES.
 
 These details must be checked against the exact 2.2.1 source and packet serializers before implementation is considered interoperable.
 
@@ -62,7 +62,7 @@ The standalone workspace now contains additional crates beyond the Horizon refer
 
 - `horizon-voice-udp` — connected non-blocking UDP socket, initial address probe, Ping reply handling, explicit first-Ping readiness event, keep-alive health and encrypted PlayerAudio send/authenticated receive.
 - `horizon-voice-runtime` — a facade joining `VoiceSession` control events to a per-source audio router. It buffers a bounded number of audio packets while SourceInfo is pending, exposes one-shot/rate-limited SourceInfoRequest payloads, handles player/source-line cleanup and routes source-state changes.
-- The receive router creates an independent Opus decoder and jitter buffer for each source, supports raw little-endian PCM sources, uses bounded Opus PLC for missing packets, drains SourceAudioEnd markers, tracks self-source sequence/distance updates, handles player/source-line removal and requests stale source metadata.
+- The receive router creates an independent Opus decoder and jitter buffer for each source, supports raw little-endian PCM sources, applies the negotiated sample rate and upstream frame size, uses Opus PLC for missing mono frames (stereo and PCM gaps are silent), drains SourceAudioEnd markers, tracks self-source sequence/distance updates, handles player/source-line removal and requests stale source metadata.
 - Per-player mute and global deafen flush queued audio immediately; `VoiceTransmitGate` gates PCM encoding on voice-disable, microphone mute and push-to-talk state.
 - `VoiceCapturePipeline` accepts f32 microphone PCM from a host callback worker, resamples and assembles 20 ms Opus frames, sends encrypted PlayerAudio datagrams through the UDP transport and builds the TCP PlayerAudioEnd payload.
 
@@ -73,7 +73,7 @@ The portable pipeline does not open an iOS microphone or speaker itself. The hos
 1. **Protocol crate** — Rust packet serializers/deserializers, TCP packet IDs, UDP framing, UUID byte order, bounded lengths, sequence numbers and golden test vectors.
 2. **Control-channel adapter** — bridge Plasmo Voice's Minecraft custom payload channel to Horizon's existing connection lifecycle. Handle request-info, connection, config, player list/state, source info/lines, activations, and cleanup.
 3. **Crypto** — RSA-2048 handshake and the exact AES mode/padding/key handling negotiated by the server. No crypto substitutions; malformed packets and failed authentication must close the voice session.
-4. **Audio capture** — 48 kHz capture, resampling if required by the device, 20 ms frame assembly, Opus encoding, push-to-talk/voice activation, and explicit microphone permission handling on iOS.
+4. **Audio capture** — capture at the device rate, resample to the server-negotiated Opus rate, assemble negotiated 20 ms frames, encode with Opus, apply push-to-talk/voice activation, and handle microphone permissions explicitly on iOS.
 5. **UDP transport** — connected UDP socket, keepalive/timeouts, packet validation, encryption, bounded receive queue and clean shutdown.
 6. **Playback** — Opus decoding, jitter buffer, per-source playback, spatial attenuation/panning, source lifecycle and output-device integration with Horizon's mixer.
 7. **iOS integration** — configure AVAudioSession for PlayAndRecord/VoiceChat only after the player enables voice capture; verify the system microphone prompt, interruption handling, route changes and background/foreground transitions on a physical device.
