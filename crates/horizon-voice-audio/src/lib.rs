@@ -489,65 +489,86 @@ pub enum InsertResult {
     TooFarAhead,
 }
 
-/// Bounded, sequence-aware jitter buffer for one remote voice source.
+/// One queued frame together with its monotonic network-arrival timestamp.
+#[derive(Clone, Debug)]
+struct TimedFrame {
+    packet: Vec<u8>,
+    arrival_ms: i64,
+}
+
+/// Bounded, time-aware Plasmo Voice jitter buffer for one remote source.
 ///
-/// Playout starts after prebuffer_frames distinct packets have accumulated.
-/// Once started, each call to pop_next advances exactly one 20 ms slot;
-/// a missing sequence yields Lost, allowing the decoder to run PLC.
+/// Scheduling mirrors Plasmo Voice 2.2.2 StaticJitterBuffer: a packet is
+/// eligible at anchor_time + sequence_delta * 20ms + configured delay. Missing
+/// frames are concealed on 20ms slots, stale holes trigger re-anchoring, and
+/// PLC bursts are capped.
 pub struct JitterBuffer {
-    frames: BTreeMap<i64, Vec<u8>>,
+    frames: BTreeMap<i64, TimedFrame>,
     next_sequence: Option<i64>,
     prebuffer_frames: usize,
     capacity: usize,
     end_sequence: Option<i64>,
     consecutive_losses: usize,
+    delay_ms: i64,
+    stale_threshold_ms: i64,
+    max_plc_packets: usize,
+    stale_hole_ms: i64,
+    stream_restart_gap_ms: i64,
+    anchor_time_ms: Option<i64>,
+    anchor_sequence: i64,
+    last_sequence: i64,
+    last_plc_time_ms: Option<i64>,
+    last_arrival_time_ms: Option<i64>,
+    legacy_clock_ms: Option<i64>,
 }
 
 impl Default for JitterBuffer {
     fn default() -> Self {
-        Self::new(3, 32)
+        Self::new(3, 100)
     }
 }
 
 impl JitterBuffer {
-    /// Create a jitter buffer with a startup prebuffer and a hard packet cap.
-    /// The prebuffer is clamped to 1..=capacity; capacity is clamped to at least 1.
+    /// Create a jitter buffer with the upstream defaults for timing and a
+    /// configurable startup delay (in 20ms packets) and bounded queue size.
     pub fn new(prebuffer_frames: usize, capacity: usize) -> Self {
         let capacity = capacity.max(1);
+        let delay_frames = prebuffer_frames.clamp(0, 16);
         Self {
             frames: BTreeMap::new(),
             next_sequence: None,
-            prebuffer_frames: prebuffer_frames.clamp(1, capacity),
-            capacity,
+            prebuffer_frames: delay_frames.max(1),
+            capacity: capacity.min(100),
             end_sequence: None,
             consecutive_losses: 0,
+            delay_ms: delay_frames as i64 * 20,
+            stale_threshold_ms: 500,
+            max_plc_packets: 5,
+            stale_hole_ms: 30,
+            stream_restart_gap_ms: 200,
+            anchor_time_ms: None,
+            anchor_sequence: -1,
+            last_sequence: -1,
+            last_plc_time_ms: None,
+            last_arrival_time_ms: None,
+            legacy_clock_ms: None,
         }
     }
 
-    pub fn len(&self) -> usize {
-        self.frames.len()
-    }
+    pub fn len(&self) -> usize { self.frames.len() }
+    pub fn is_empty(&self) -> bool { self.frames.is_empty() }
+    pub fn is_playing(&self) -> bool { self.next_sequence.is_some() }
+    pub fn end_sequence(&self) -> Option<i64> { self.end_sequence }
+    pub fn next_sequence(&self) -> Option<i64> { self.next_sequence }
 
-    pub fn is_empty(&self) -> bool {
-        self.frames.is_empty()
-    }
-
-    pub fn is_playing(&self) -> bool {
-        self.next_sequence.is_some()
-    }
-
-    pub fn end_sequence(&self) -> Option<i64> {
-        self.end_sequence
-    }
-
-    /// Sequence number that the next playout slot will consume.
-    pub fn next_sequence(&self) -> Option<i64> {
-        self.next_sequence
-    }
-
-    /// Insert an encoded frame. Old, duplicate and unbounded-future packets
-    /// are discarded without allocating unbounded queue memory.
+    /// Compatibility insertion API. Production callers should use insert_at.
     pub fn insert(&mut self, sequence: i64, packet: Vec<u8>) -> InsertResult {
+        self.insert_at(sequence, packet, 0)
+    }
+
+    /// Insert a frame using monotonic milliseconds from the same clock used by
+    /// pop_next_at. Packets are ordered by sequence, not arrival order.
+    pub fn insert_at(&mut self, sequence: i64, packet: Vec<u8>, arrival_ms: i64) -> InsertResult {
         if self.end_sequence.is_some_and(|end| sequence > end) {
             self.reset();
         }
@@ -555,90 +576,126 @@ impl JitterBuffer {
             return InsertResult::TooFarAhead;
         }
         if let Some(next) = self.next_sequence {
-            if sequence < next {
-                return InsertResult::Late;
-            }
+            if sequence < next { return InsertResult::Late; }
             let distance = i128::from(sequence) - i128::from(next);
-            if distance >= self.capacity as i128 {
-                return InsertResult::TooFarAhead;
-            }
+            if distance >= self.capacity as i128 { return InsertResult::TooFarAhead; }
         }
-        if self.frames.contains_key(&sequence) {
-            return InsertResult::Duplicate;
+        if self.frames.contains_key(&sequence) { return InsertResult::Duplicate; }
+        if self.frames.len() >= self.capacity { return InsertResult::Full; }
+
+        let previous_arrival = self.last_arrival_time_ms;
+        self.last_arrival_time_ms = Some(arrival_ms);
+        if self.anchor_time_ms.is_none() {
+            self.anchor_time_ms = Some(arrival_ms);
+            self.anchor_sequence = sequence;
+        } else if previous_arrival.is_some_and(|previous| {
+            arrival_ms.saturating_sub(previous) >= self.stream_restart_gap_ms
+                && sequence > self.last_sequence
+                && self.frames.is_empty()
+        }) {
+            self.reanchor(arrival_ms, sequence);
         }
-        if self.frames.len() >= self.capacity {
-            return InsertResult::Full;
-        }
-        self.frames.insert(sequence, packet);
+
+        self.frames.insert(sequence, TimedFrame { packet, arrival_ms });
         InsertResult::Inserted
     }
 
-    /// Mark the final sequence number received in a source stream. The end
-    /// marker is consumed after that sequence (including PLC for missing frames).
+    /// Mark the final sequence number. As in upstream, packets in the draining
+    /// tail are released without waiting for their scheduled playback deadline.
     pub fn mark_end(&mut self, sequence: i64) {
         let anchor = self.next_sequence.or_else(|| self.frames.keys().next().copied());
         let capacity = i64::try_from(self.capacity).unwrap_or(i64::MAX);
-        let bounded = anchor.map_or(sequence, |next| {
-            sequence.min(next.saturating_add(capacity))
-        });
-        self.end_sequence = Some(bounded);
+        self.end_sequence = Some(anchor.map_or(sequence, |next| sequence.min(next.saturating_add(capacity))));
     }
 
-    /// Pop one 20 ms playout slot.
+    /// Compatibility polling API with a synthetic monotonic clock. Hosts
+    /// should use pop_next_at with their real monotonic timestamp.
     pub fn pop_next(&mut self) -> PlayoutFrame {
-        if self.frames.is_empty() && self.next_sequence.is_none() && self.end_sequence.is_some() {
-            self.reset();
-            return PlayoutFrame::Ended;
-        }
-        if self.next_sequence.is_some_and(|next| self.end_sequence.is_some_and(|end| next > end)) {
-            self.reset();
-            return PlayoutFrame::Ended;
-        }
-        let next = match self.next_sequence {
-            Some(next) => next,
-            None => {
-                if self.frames.len() < self.prebuffer_frames && self.end_sequence.is_none() {
-                    return PlayoutFrame::Waiting;
-                }
-                let Some(first) = self.frames.keys().next().copied() else {
-                    return PlayoutFrame::Waiting;
-                };
-                self.next_sequence = Some(first);
-                first
-            }
-        };
+        let base = self.legacy_clock_ms.unwrap_or_else(|| {
+            self.anchor_time_ms.unwrap_or(0).saturating_add(self.delay_ms)
+        });
+        let now = base.max(self.legacy_clock_ms.unwrap_or(base));
+        self.legacy_clock_ms = Some(now.saturating_add(20));
+        self.pop_next_at(now)
+    }
 
-        self.next_sequence = Some(next.saturating_add(1));
-        if let Some(packet) = self.frames.remove(&next) {
-            self.consecutive_losses = 0;
-            return PlayoutFrame::Packet(packet);
-        }
-
-        let next_buffered = self.frames.keys().next().copied();
-        if let Some(future) = next_buffered {
-            if self.consecutive_losses >= 5 {
-                self.next_sequence = Some(future);
-                self.consecutive_losses = 0;
-                return self.pop_next();
-            }
-            self.consecutive_losses += 1;
-            return PlayoutFrame::Lost;
-        }
-
-        if let Some(end) = self.end_sequence {
-            if self.consecutive_losses >= 5 {
-                self.next_sequence = Some(end.saturating_add(1));
+    /// Poll the next frame using monotonic milliseconds. Returns Waiting until
+    /// its scheduled deadline; PLC is emitted no faster than one frame per 20ms.
+    pub fn pop_next_at(&mut self, now_ms: i64) -> PlayoutFrame {
+        if self.frames.is_empty() {
+            if self.end_sequence.is_some() {
                 self.reset();
                 return PlayoutFrame::Ended;
             }
-            self.consecutive_losses += 1;
-            return PlayoutFrame::Lost;
+            return PlayoutFrame::Waiting;
         }
 
-        // Do not synthesize PLC forever when the network simply has no new
-        // packet yet. Wait until a later sequence proves that a frame was lost.
-        self.next_sequence = Some(next);
-        PlayoutFrame::Waiting
+        loop {
+            let Some((&head_sequence, head)) = self.frames.first_key_value() else {
+                return PlayoutFrame::Waiting;
+            };
+            if now_ms.saturating_sub(head.arrival_ms) >= self.stale_threshold_ms {
+                self.frames.pop_first();
+                continue;
+            }
+
+            let Some(anchor_time) = self.anchor_time_ms else {
+                self.anchor_time_ms = Some(head.arrival_ms);
+                self.anchor_sequence = head_sequence;
+                continue;
+            };
+
+            if self.last_sequence >= 0 && head_sequence > self.last_sequence.saturating_add(1) {
+                let missing = self.last_sequence.saturating_add(1);
+                let scheduled = self.scheduled_time(anchor_time, missing);
+                if now_ms >= scheduled {
+                    if now_ms >= scheduled.saturating_add(self.stale_hole_ms) {
+                        self.reanchor(head.arrival_ms, head_sequence);
+                        continue;
+                    }
+                    if self.consecutive_losses >= self.max_plc_packets {
+                        self.reanchor(now_ms.saturating_sub(self.delay_ms), head_sequence);
+                    } else if self.last_plc_time_ms.is_none_or(|last| now_ms >= last.saturating_add(20)) {
+                        self.last_sequence = missing;
+                        self.next_sequence = Some(missing.saturating_add(1));
+                        self.last_plc_time_ms = Some(now_ms);
+                        self.consecutive_losses += 1;
+                        return PlayoutFrame::Lost;
+                    } else {
+                        return PlayoutFrame::Waiting;
+                    }
+                } else {
+                    return PlayoutFrame::Waiting;
+                }
+            }
+
+            let draining_tail = self.end_sequence.is_some_and(|end| head_sequence <= end);
+            if draining_tail || now_ms >= self.scheduled_time(
+                self.anchor_time_ms.unwrap_or(anchor_time), head_sequence
+            ) {
+                let frame = self.frames.pop_first().expect("head exists").1;
+                self.last_sequence = self.last_sequence.max(head_sequence);
+                self.next_sequence = Some(head_sequence.saturating_add(1));
+                self.last_plc_time_ms = None;
+                self.consecutive_losses = 0;
+                return PlayoutFrame::Packet(frame.packet);
+            }
+            return PlayoutFrame::Waiting;
+        }
+    }
+
+    fn scheduled_time(&self, anchor_time: i64, sequence: i64) -> i64 {
+        anchor_time.saturating_add(sequence.saturating_sub(self.anchor_sequence).saturating_mul(20))
+            .saturating_add(self.delay_ms)
+    }
+
+    fn reanchor(&mut self, time_ms: i64, sequence: i64) {
+        self.anchor_time_ms = Some(time_ms);
+        self.anchor_sequence = sequence;
+        self.last_sequence = sequence.saturating_sub(1);
+        self.next_sequence = Some(sequence);
+        self.last_plc_time_ms = None;
+        self.consecutive_losses = 0;
     }
 
     /// Drop queued packets and restart prebuffering (e.g. after source recreation).
@@ -647,6 +704,12 @@ impl JitterBuffer {
         self.next_sequence = None;
         self.end_sequence = None;
         self.consecutive_losses = 0;
+        self.anchor_time_ms = None;
+        self.anchor_sequence = -1;
+        self.last_sequence = -1;
+        self.last_plc_time_ms = None;
+        self.last_arrival_time_ms = None;
+        self.legacy_clock_ms = None;
     }
 }
 
