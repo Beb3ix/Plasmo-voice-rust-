@@ -20,6 +20,7 @@ zeroize = "1.8"
 # Horizon checks the wasm-compatible HMOD surface too, so enable its JS entropy backend.
 getrandom_02 = { package = "getrandom", version = "0.2", features = ["js"] }
 getrandom_03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
+getrandom_03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
 
 [lints]
 workspace = true
