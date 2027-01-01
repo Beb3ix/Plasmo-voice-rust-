@@ -1083,6 +1083,40 @@ mod tests {
     }
 
     #[test]
+    fn source_info_codec_change_rebuilds_decoder_and_clears_old_frames() {
+        let mut router = VoiceAudioRouter::new();
+        let source_id = [0x35; 16];
+        let player_id = [0x46; 16];
+
+        router.register_source(source_info(source_id, false, player_id), 0).unwrap();
+        for sequence in 1..=3 {
+            router.push_datagram(
+                &source_packet(source_id, sequence, opus_frame()),
+                sequence,
+            ).unwrap();
+        }
+
+        let mut raw_pcm_info = source_info(source_id, false, player_id);
+        raw_pcm_info.decoder_info = None;
+        router.register_source(raw_pcm_info, 100).unwrap();
+        assert_eq!(router.next_playout(&source_id).unwrap(), None);
+
+        for sequence in 4..=6 {
+            router.push_datagram(
+                &source_packet(source_id, sequence, vec![0x00, 0x40]),
+                100 + sequence,
+            ).unwrap();
+        }
+
+        let Some(VoicePlayout::Frame(frame)) = router.next_playout(&source_id).unwrap() else {
+            panic!("expected PCM frame after codec reconfiguration");
+        };
+        assert_eq!(frame.channels, 1);
+        assert_eq!(frame.pcm, vec![0.5]);
+        assert!(!frame.packet_loss_concealment);
+    }
+
+    #[test]
     fn buffers_audio_until_source_metadata_arrives() {
         let mut router = VoiceAudioRouter::new();
         let source_id = [0x55; 16];
