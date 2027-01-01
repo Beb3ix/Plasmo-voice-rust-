@@ -168,7 +168,7 @@ impl SourceStream {
 }
 
 enum PendingPacket {
-    Audio { sequence: i64, data: Vec<u8>, distance: i16, source_state: u8 },
+    Audio { sequence: i64, data: Vec<u8>, distance: i16, source_state: u8, arrival_ms: i64 },
     End { sequence: i64 },
 }
 struct PendingSource {
@@ -386,6 +386,7 @@ impl VoiceAudioRouter {
                     data: frame.data.clone(),
                     distance: *distance,
                     source_state: *source_state,
+                    arrival_ms: now_ms,
                 };
                 if self.sources.contains_key(source_id) {
                     let state_diff = self.sources.get(source_id)
@@ -432,11 +433,11 @@ impl VoiceAudioRouter {
     ) -> Result<Option<InsertResult>, RouterError> {
         let Some(source) = self.sources.get_mut(&source_id) else { return Ok(None) };
         match packet {
-            PendingPacket::Audio { sequence, data, distance, source_state } => {
+            PendingPacket::Audio { sequence, data, distance, source_state, arrival_ms } => {
                 if source.jitter.end_sequence().is_some_and(|end| sequence > end) {
                     source.decoder = Decoder::new(&source.info, source.format)?;
                 }
-                let result = source.jitter.insert(sequence, data);
+                let result = source.jitter.insert_at(sequence, data, arrival_ms);
                 source.distance = distance;
                 source.source_state = source_state;
                 Ok(Some(result))
@@ -470,6 +471,22 @@ impl VoiceAudioRouter {
         &mut self,
         source_id: &[u8; 16],
     ) -> Result<Option<VoicePlayout>, RouterError> {
+        self.next_playout_inner(source_id, None)
+    }
+
+    pub fn next_playout_at(
+        &mut self,
+        source_id: &[u8; 16],
+        now_ms: i64,
+    ) -> Result<Option<VoicePlayout>, RouterError> {
+        self.next_playout_inner(source_id, Some(now_ms))
+    }
+
+    fn next_playout_inner(
+        &mut self,
+        source_id: &[u8; 16],
+        now_ms: Option<i64>,
+    ) -> Result<Option<VoicePlayout>, RouterError> {
         if self.deafened || self.muted_sources.contains(source_id) {
             if !self.sources.contains_key(source_id) {
                 return Err(RouterError::UnknownSource(*source_id));
@@ -478,7 +495,7 @@ impl VoiceAudioRouter {
         }
         let source = self.sources.get_mut(source_id)
             .ok_or(RouterError::UnknownSource(*source_id))?;
-        match source.jitter.pop_next() {
+        match match now_ms { Some(now) => source.jitter.pop_next_at(now), None => source.jitter.pop_next() } {
             PlayoutFrame::Waiting => Ok(None),
             PlayoutFrame::Ended => {
                 source.decoder = Decoder::new(&source.info, source.format)?;
