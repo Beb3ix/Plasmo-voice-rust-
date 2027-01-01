@@ -28,7 +28,7 @@ Create and resolve the socket on a network worker, not on the render/game thread
 
 Every 20 ms, collect the active source IDs and call `runtime.next_playout(&source_id)` for each:
 
-- `Frame(frame)`: pass interleaved 48 kHz f32 PCM to the host mixer. `channels`, `distance` and `source_state` accompany the PCM; the host supplies world positions, attenuation, panning and per-player volume.
+- `Frame(frame)`: pass negotiated-rate f32 PCM to the host mixer. `channels`, `distance` and `source_state` accompany the PCM. For mono sources, the SDK exports `SpatialAudioMixer`, `SpatialAudioConfig` and `SpatialPosition`; the host supplies source/listener world positions and the listener's horizontal right vector to apply distance attenuation and equal-power stereo panning. Player-volume policy and world/entity position resolution remain host responsibilities.
 - `Ended { source_id }`: stop that source's output channel.
 - `None`: the jitter buffer is waiting for its prebuffer or for a later sequence to prove packet loss.
 
