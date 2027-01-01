@@ -243,6 +243,17 @@ impl VoiceAudioRouter {
     }
 
     pub fn contains_source(&self, source_id: &[u8; 16]) -> bool { self.sources.contains_key(source_id) }
+
+    /// Return a snapshot of source metadata for host-side presentation and spatial audio.
+    /// The value is cloned so callers never retain a borrow into the router across callbacks.
+    pub fn source_info(&self, source_id: &[u8; 16]) -> Option<VoiceSourceInfo> {
+        self.sources.get(source_id).map(|source| source.info.clone())
+    }
+
+    pub fn source_infos(&self) -> Vec<VoiceSourceInfo> {
+        self.sources.values().map(|source| source.info.clone()).collect()
+    }
+
     pub fn self_source_status(&self, source_id: &[u8; 16]) -> Option<SelfSourceStatus> {
         self.self_sources.get(source_id).copied()
     }
