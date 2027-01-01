@@ -171,6 +171,14 @@ fn send_control_payload(host: &mut dyn ClientHost, payload: Vec<u8>) -> Result<(
         .map_err(|error| format!("cannot send Plasmo control packet: {error:?}"))
 }
 
+fn udp_destination(host: &str, port: u16) -> String {
+    if host.parse::<std::net::Ipv6Addr>().is_ok() {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
 fn ping_datagram(secret: [u8; 16], now: i64, server: Option<(String, u16)>) -> Datagram {
     Datagram {
         header: Header {
@@ -312,7 +320,7 @@ impl PlasmoVoiceMod {
 
     fn tick_udp(&self, timestamp_ms: i64) {
         let mut voice = self.voice.lock().unwrap();
-        let Some(socket) = voice.udp_socket.as_ref() else {
+        let Some(socket) = voice.udp_socket.as_ref().cloned() else {
             return;
         };
         if socket.is_closed() {
@@ -340,6 +348,9 @@ impl PlasmoVoiceMod {
             voice.last_keep_alive_ms = None;
             voice.last_probe_ms = None;
             voice.session.mark_udp_disconnected();
+            if let Some(socket) = voice.udp_socket.take() {
+                socket.close();
+            }
             for (_, stream) in voice.streams.drain() {
                 stream.stream.stop();
             }
@@ -347,7 +358,8 @@ impl PlasmoVoiceMod {
             if let Err(error) = voice.audio.reset_streams() {
                 voice.set_error(format!("audio reset after UDP timeout failed: {error}"));
             }
-            voice.set_error("UDP keep-alive timed out; reconnecting");
+            voice.set_error("UDP keep-alive timed out; reopening socket");
+            return;
         }
 
         if !voice.udp_confirmed
@@ -357,11 +369,10 @@ impl PlasmoVoiceMod {
                 let probe = ping_datagram(*secret, timestamp_ms, Some((server_host.to_owned(), port)));
                 match probe.encode() {
                     Ok(bytes) => {
-                        let destination = format!("{server_host}:{port}");
+                        let destination = udp_destination(server_host, port);
+                        voice.last_probe_ms = Some(timestamp_ms);
                         if let Err(error) = socket.send_to(&destination, &bytes) {
                             voice.set_error(format!("UDP probe failed: {error:?}"));
-                        } else {
-                            voice.last_probe_ms = Some(timestamp_ms);
                         }
                     }
                     Err(error) => voice.set_error(format!("UDP probe encode failed: {error}")),
