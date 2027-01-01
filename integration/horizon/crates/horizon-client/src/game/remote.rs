@@ -1441,6 +1441,13 @@ impl Game<'_> {
                             remote.voice_active_distance = 0;
                             remote.voice_active_stereo = false;
                             remote.voice_aes_key = None;
+                            for source_id in remote.voice_sources.keys().copied().collect::<Vec<_>>() {
+                                self.audio.remove_voice_source(source_id);
+                            }
+                            remote.voice_sources.clear();
+                            remote.voice_jitter.clear();
+                            remote.voice_decoders.clear();
+                            remote.voice_source_ends.clear();
                             #[cfg(feature = "audio")]
                             {
                                 remote.voice_capture = None;
