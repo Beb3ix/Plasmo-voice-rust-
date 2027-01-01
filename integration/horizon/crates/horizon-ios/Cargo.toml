@@ -8,6 +8,9 @@ description = "iOS system adapters for Horizon, including native voice audio I/O
 
 [dependencies]
 horizon-client-input = { path = "../horizon-client-input" }
+horizon-voice-runtime = { path = "../../../../crates/horizon-voice-runtime" }
+horizon-voice-session = { path = "../../../../crates/horizon-voice-session" }
+horizon-voice-udp = { path = "../../../../crates/horizon-voice-udp" }
 
 # CPAL selects CoreAudio on iOS. Keep this dependency target-scoped so no
 # desktop audio backend is part of the product build.

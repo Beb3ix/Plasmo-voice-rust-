@@ -10,6 +10,8 @@ pub enum DocumentPickerResult { Selected(PathBuf), Cancelled, Failed(String) }
 mod ios;
 #[cfg(target_os = "ios")]
 pub mod voice_audio;
+#[cfg(target_os = "ios")]
+pub mod voice_bridge;
 
 pub fn prepare_voice_audio_session() -> Result<(), String> {
     #[cfg(target_os = "ios")]
