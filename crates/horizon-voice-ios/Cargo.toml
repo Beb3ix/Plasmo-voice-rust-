@@ -6,13 +6,11 @@ license.workspace = true
 rust-version.workspace = true
 description = "iOS-only CoreAudio adapter and Plasmo voice runtime bridge"
 
-[dependencies]
+[target.'cfg(target_os = "ios")'.dependencies]
+cpal = { version = "0.16", default-features = false }
 horizon-voice-runtime = { path = "../horizon-voice-runtime" }
 horizon-voice-session = { path = "../horizon-voice-session" }
 horizon-voice-udp = { path = "../horizon-voice-udp" }
-
-[target.'cfg(target_os = "ios")'.dependencies]
-cpal = { version = "0.16", default-features = false }
 
 [lints]
 workspace = true

@@ -17,11 +17,13 @@ pub fn bounded(capacity: usize) -> (Producer, Consumer) {
 }
 impl Producer {
  pub fn request_clear(&self){self.inner.flush.fetch_add(1,Ordering::Release);}
- pub fn push(&mut self,samples:&[f32])->usize{
+ pub fn push(&mut self,samples:&[f32])->usize{self.push_converted(samples,|sample|sample)}
+ /// Convert and push directly into the ring without an intermediate allocation.
+ pub fn push_converted<T:Copy>(&mut self,samples:&[T],mut convert:impl FnMut(T)->f32)->usize{
   let head=self.inner.head.load(Ordering::Relaxed);let tail=self.inner.tail.load(Ordering::Acquire);
   let count=samples.len().min(self.inner.slots.len().saturating_sub(head.wrapping_sub(tail)));
   for(offset,sample)in samples[..count].iter().enumerate(){
-   let value=if sample.is_finite(){sample.clamp(-1.0,1.0)}else{0.0};
+   let sample=convert(*sample);let value=if sample.is_finite(){sample.clamp(-1.0,1.0)}else{0.0};
    // SAFETY: unique producer owns each slot until head is published.
    unsafe{*self.inner.slots[head.wrapping_add(offset)&self.inner.mask].get()=value;}
   }
@@ -29,15 +31,18 @@ impl Producer {
  }
 }
 impl Consumer {
- pub fn pop(&mut self,out:&mut[f32])->usize{
+ pub fn pop(&mut self,out:&mut[f32])->usize{self.pop_converted(out,|sample|sample,0.0)}
+ /// Convert samples directly into the output format and fill an underrun with silence.
+ pub fn pop_converted<T:Copy>(&mut self,out:&mut[T],mut convert:impl FnMut(f32)->T,silence:T)->usize{
   let requested=self.inner.flush.load(Ordering::Acquire);
   if requested!=self.seen_flush{let head=self.inner.head.load(Ordering::Acquire);self.inner.tail.store(head,Ordering::Release);self.seen_flush=requested;}
   let tail=self.inner.tail.load(Ordering::Relaxed);let head=self.inner.head.load(Ordering::Acquire);
   let count=out.len().min(head.wrapping_sub(tail));
   for(offset,target)in out[..count].iter_mut().enumerate(){
    // SAFETY: Acquire observed publication; producer cannot reuse until tail advances.
-   *target=unsafe{*self.inner.slots[tail.wrapping_add(offset)&self.inner.mask].get()};
+   *target=convert(unsafe{*self.inner.slots[tail.wrapping_add(offset)&self.inner.mask].get()});
   }
+  out[count..].fill(silence);
   self.inner.tail.store(tail.wrapping_add(count),Ordering::Release);count
  }
  pub fn clear(&mut self){let head=self.inner.head.load(Ordering::Acquire);self.inner.tail.store(head,Ordering::Release);self.seen_flush=self.inner.flush.load(Ordering::Acquire);}
