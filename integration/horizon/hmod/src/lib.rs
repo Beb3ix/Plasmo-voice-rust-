@@ -750,7 +750,9 @@ impl Hooks for PlasmoVoiceMod {
         if panel.as_ref().map_or(true, |current| current.size != [width, height]) {
             *panel = Some(VoicePanel::new(width, height, panel_top));
         }
-        let panel = panel.as_mut().expect("panel was initialized");
+        let Some(panel) = panel.as_mut() else {
+            return;
+        };
 
         let voice = lock_recover(&self.voice);
         event.draw.text(
