@@ -155,10 +155,15 @@ impl PlasmoVoiceMod {
                 if id == panel.toggle_voice {
                     voice.receive_enabled = !voice.receive_enabled;
                 } else {
-                    voice.deafened = !voice.deafened;
+                    let deafened = !voice.deafened;
+                    if let Err(error) = voice.audio.set_deafened(deafened) {
+                        voice.set_error(format!("cannot update deafen state: {error}"));
+                        return;
+                    }
+                    voice.deafened = deafened;
                 }
-                // Stop buffered PCM immediately. The router keeps consuming
-                // network frames, and recreates output streams when unmuted.
+                // Stop buffered PCM immediately. The router also flushes its
+                // jitter queues and resets decoder state on deafen.
                 for (_, stream) in voice.streams.drain() {
                     stream.stream.stop();
                 }
