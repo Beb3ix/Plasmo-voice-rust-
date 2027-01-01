@@ -83,23 +83,18 @@ fn source_world_position(
 ) -> Option<[f64; 3]> {
     match &source.extra {
         VoiceSourceExtra::Static { position, .. } => Some(*position),
-        VoiceSourceExtra::Entity { entity_id } => {
-            let id = u32::try_from(*entity_id).ok()?;
-            let entity = host.entity(id)?;
-            host.entity_position(entity)
-        }
-        VoiceSourceExtra::Player(player) => {
-            let entity = host.entity_by_uuid(u128::from_be_bytes(player.uuid))?;
-            host.entity_position(entity)
-        }
+        // The published ClientHost SDK currently does not expose the entity
+        // position/UUID lookup methods to this native client adapter. Keep these
+        // sources non-positional until that client-side API is available.
+        VoiceSourceExtra::Entity { .. } | VoiceSourceExtra::Player(_) => None,
         VoiceSourceExtra::Direct {
             relative_position: Some(relative),
             camera_relative: true,
             ..
         } => {
             let camera = host.camera()?;
-            let yaw = camera.yaw.to_radians();
-            let pitch = camera.pitch.to_radians();
+            let yaw = (camera.yaw as f64).to_radians();
+            let pitch = (camera.pitch as f64).to_radians();
             let forward = [
                 -yaw.sin() * pitch.cos(),
                 -pitch.sin(),
