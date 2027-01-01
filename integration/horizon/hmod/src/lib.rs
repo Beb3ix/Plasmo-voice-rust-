@@ -736,7 +736,9 @@ impl Hooks for PlasmoVoiceMod {
 
         let [width, _height] = event.batch.size();
         let x = (width - 112.0).max(8.0);
-        let y = 12.0;
+        // Keep clear of the top-right FPS overlay used by common mobile HUD layouts.
+        // On iOS the old y=12 position was covered by the FPS panel, making Voice invisible.
+        let y = 96.0;
         *lock_recover(&self.hud_button_rect) = [x, y, 104.0, 24.0];
         event.batch.fill([x, y, 104.0, 24.0], 0xD91A2030);
         event.batch.fill([x, y, 3.0, 24.0], 0xFF65D7A0);
