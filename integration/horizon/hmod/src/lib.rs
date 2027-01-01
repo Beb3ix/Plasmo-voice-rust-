@@ -383,6 +383,43 @@ impl PlasmoVoiceMod {
 
         if let Err(error) = voice.audio.apply_control_packet(&packet, timestamp_ms) {
             voice.set_error(format!("control event rejected: {error}"));
+            return;
+        }
+
+        // Remove output streams in the same control-packet turn as the router
+        // removes their source metadata, avoiding a stale PCM tail after a
+        // player disconnect or a source-line removal.
+        let removed_sources = match &packet {
+            ControlPacket::PlayerDisconnect(player_id) => {
+                let player = u128::from_be_bytes(*player_id);
+                voice.streams.iter().filter_map(|(source_id, stream)| {
+                    let info = voice.audio.source_info(source_id)?;
+                    let belongs_to_player = match info.extra {
+                        VoiceSourceExtra::Player(ref source_player) => {
+                            source_player.uuid == *player_id
+                        }
+                        VoiceSourceExtra::Direct { sender: Some(ref profile), .. } => {
+                            profile.uuid == *player_id
+                        }
+                        _ => false,
+                    };
+                    belongs_to_player.then_some(*source_id)
+                }).collect::<Vec<_>>()
+            }
+            ControlPacket::SourceLineUnregister(line_id)
+            | ControlPacket::SourceLinePlayerRemove { line_id, player_id: _ } => {
+                voice.streams.iter().filter_map(|(source_id, _)| {
+                    let info = voice.audio.source_info(source_id)?;
+                    (info.line_id == *line_id).then_some(*source_id)
+                }).collect::<Vec<_>>()
+            }
+            _ => Vec::new(),
+        };
+        for source_id in removed_sources {
+            if let Some(stream) = voice.streams.remove(&source_id) {
+                stream.stream.stop();
+            }
+            voice.stream_errors.remove(&source_id);
         }
     }
 
