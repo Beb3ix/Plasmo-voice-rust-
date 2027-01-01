@@ -1060,8 +1060,9 @@ impl Game<'_> {
         } else {
             1
         };
-        let format = horizon_voice_audio::AudioFormat::new(remote.voice_sample_rate)
-            .map_err(|error| std::io::Error::other(format!("invalid Plasmo Voice audio format: {error}")))?;
+        let format = horizon_voice_audio::AudioFormat::new(remote.voice_sample_rate).map_err(
+            |error| std::io::Error::other(format!("invalid Plasmo Voice audio format: {error}")),
+        )?;
         let encoder = horizon_voice_audio::VoiceCaptureEncoder::new_with_format(
             capture.sample_rate(),
             capture.channels(),
@@ -1458,8 +1459,12 @@ impl Game<'_> {
                             // Validate and retain the negotiated source clock. Opus itself
                             // supports a discrete set of rates; raw PCM sources can use the
                             // wider AudioFormat range supported by the host mixer.
-                            if let Err(error) = horizon_voice_audio::AudioFormat::new(sample_rate) {
-                                log::warn!("Horizon: unsupported Plasmo Voice sample rate {sample_rate}: {error}");
+                            if let Err(error) =
+                                horizon_voice_audio::AudioFormat::new(sample_rate)
+                            {
+                                log::warn!(
+                                    "Horizon: unsupported Plasmo Voice sample rate {sample_rate}: {error}"
+                                );
                                 remote.voice_rsa = None;
                                 continue;
                             }
@@ -4471,7 +4476,15 @@ impl Game<'_> {
                         .get_mut(&source_id)
                         .and_then(|decoder| decoder.decode_20ms(None).ok()),
                 };
-                output.push((source_id, position, gain, max_distance, channels, remote.voice_sample_rate, pcm));
+                output.push((
+                    source_id,
+                    position,
+                    gain,
+                    max_distance,
+                    channels,
+                    remote.voice_sample_rate,
+                    pcm,
+                ));
 
                 let finished = remote.voice_source_ends.get(&source_id).is_some_and(|end| {
                     remote.voice_jitter.get(&source_id).is_none_or(|jitter| {
@@ -7396,7 +7409,8 @@ impl Remote {
             let channels = if source.stereo { 2 } else { 1 };
             let codec = source.decoder_info.as_ref().map(|info| info.name.as_str());
             let format = horizon_voice_audio::AudioFormat::new(self.voice_sample_rate)?;
-            let decoder = horizon_voice_audio::VoiceSourceDecoder::new_with_format(channels, codec, format)?;
+            let decoder =
+                horizon_voice_audio::VoiceSourceDecoder::new_with_format(channels, codec, format)?;
             self.voice_decoders.insert(source_id, decoder);
             self.voice_jitter.entry(source_id).or_default().reset();
         } else {
