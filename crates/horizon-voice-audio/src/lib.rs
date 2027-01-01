@@ -683,6 +683,32 @@ mod tests {
     }
 
     #[test]
+    fn negotiated_sample_rate_and_frame_size_drive_pcm_opus_and_capture() {
+        let format = AudioFormat::new(24_000).unwrap();
+        assert_eq!(format.frame_samples, 480);
+
+        let mut raw = VoiceSourceDecoder::new_with_format(1, None, format).unwrap();
+        assert_eq!(raw.sample_rate(), 24_000);
+        assert_eq!(raw.frame_samples(), 480);
+        assert_eq!(raw.decode_20ms(None).unwrap().len(), 480);
+
+        let mut encoder = VoiceEncoder::new_with_format(1, format).unwrap();
+        let packet = encoder.encode_20ms(&vec![0; 480]).unwrap();
+        let mut opus = VoiceSourceDecoder::new_with_format(1, Some("opus"), format).unwrap();
+        let decoded = opus.decode_20ms(Some(&packet)).unwrap();
+        assert_eq!(decoded.len(), 480);
+
+        let mut capture = VoiceCaptureEncoder::new_with_format(44_100, 1, 1, format).unwrap();
+        let encoded = capture.encode_ready_frames(&vec![0.25; 882]).unwrap();
+        assert_eq!(encoded.len(), 1);
+        assert_eq!(capture.sample_rate(), 24_000);
+        assert_eq!(capture.frame_samples(), 480);
+
+        // Plasmo Voice 2.2.2 computes this using integer division before * 20.
+        assert_eq!(AudioFormat::new(44_100).unwrap().frame_samples, 880);
+    }
+
+    #[test]
     fn encodes_and_decodes_mono_and_stereo_twenty_ms_frames() {
         for channels in [1u8, 2] {
             let pcm = pcm_frame(usize::from(channels));
