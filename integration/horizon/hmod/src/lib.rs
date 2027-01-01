@@ -98,10 +98,23 @@ fn source_world_position(
             ..
         } => {
             let camera = host.camera()?;
+            let yaw = camera.yaw.to_radians();
+            let pitch = camera.pitch.to_radians();
+            let forward = [
+                -yaw.sin() * pitch.cos(),
+                -pitch.sin(),
+                yaw.cos() * pitch.cos(),
+            ];
+            let right = [yaw.cos(), 0.0, yaw.sin()];
+            let up = [
+                -yaw.sin() * pitch.sin(),
+                pitch.cos(),
+                yaw.cos() * pitch.sin(),
+            ];
             Some([
-                camera.position[0] + relative[0],
-                camera.position[1] + relative[1],
-                camera.position[2] + relative[2],
+                camera.position[0] + right[0] * relative[0] + up[0] * relative[1] + forward[0] * relative[2],
+                camera.position[1] + right[1] * relative[0] + up[1] * relative[1] + forward[1] * relative[2],
+                camera.position[2] + right[2] * relative[0] + up[2] * relative[1] + forward[2] * relative[2],
             ])
         }
         // A non-camera-relative Direct source has no source origin in this
