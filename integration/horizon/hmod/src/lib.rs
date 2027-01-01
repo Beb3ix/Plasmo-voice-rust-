@@ -104,12 +104,14 @@ fn source_world_position(
                 camera.position[2] + relative[2],
             ])
         }
+        // A non-camera-relative Direct source has no source origin in this
+        // metadata structure. Do not misinterpret the offset as world-space.
         VoiceSourceExtra::Direct {
-            relative_position: Some(relative),
+            relative_position: Some(_),
             camera_relative: false,
             ..
-        } => Some(*relative),
-        VoiceSourceExtra::Direct { relative_position: None, .. } => None,
+        }
+        | VoiceSourceExtra::Direct { relative_position: None, .. } => None,
     }
 }
 
