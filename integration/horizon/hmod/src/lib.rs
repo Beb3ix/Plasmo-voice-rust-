@@ -16,8 +16,9 @@ use mod_api::{
     self, ClientHost, ClientPacketEvent, ClientTickPreEvent, Flow, GuiRenderPostEvent, Hooks,
     InputKeyEvent, KeyAction, MouseButtonPreEvent, RegistrationContext, Registrar,
     ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent, ScreenRenderPostEvent,
-    ServerboundPlayPacket, SoundSource, StreamSpec, Text, UdpDatagramSocket,
+    ServerboundPlayPacket, SoundSource, StreamPlacement, StreamSpec, Text, UdpDatagramSocket,
 };
+use std::net::SocketAddr;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -32,6 +33,47 @@ const AUDIO_FRAME_INTERVAL_MS: i64 = 20;
 
 fn lock_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn minecraft_server_host(host: &dyn ClientHost) -> Option<String> {
+    let address = host.client_session().client_server()?.address?;
+    let address = address.trim();
+    if address.is_empty() {
+        return None;
+    }
+
+    if let Ok(socket) = address.parse::<SocketAddr>() {
+        return Some(socket.ip().to_string());
+    }
+    if let Ok(ip) = address.parse::<std::net::IpAddr>() {
+        return Some(ip.to_string());
+    }
+
+    if let Some(rest) = address.strip_prefix('[') {
+        if let Some((host, _port)) = rest.split_once("]:") {
+            return Some(host.to_owned());
+        }
+        return None;
+    }
+
+    match address.rsplit_once(':') {
+        Some((host, port)) if !host.is_empty() && port.parse::<u16>().is_ok() => {
+            Some(host.to_owned())
+        }
+        _ => Some(address.to_owned()),
+    }
+}
+
+fn resolved_voice_host(announced_host: &str, fallback: Option<&str>) -> Option<String> {
+    let unspecified = announced_host.trim().is_empty()
+        || announced_host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_unspecified());
+    if unspecified {
+        fallback.map(str::to_owned)
+    } else {
+        Some(announced_host.to_owned())
+    }
 }
 
 struct VoicePanel {
@@ -365,7 +407,7 @@ impl PlasmoVoiceMod {
         }
     }
 
-    fn tick_udp(&self, timestamp_ms: i64) {
+    fn tick_udp(&self, timestamp_ms: i64, fallback_host: Option<&str>) {
         let mut voice = lock_recover(&self.voice);
         let Some(socket) = voice.udp_socket.as_ref().cloned() else {
             return;
@@ -413,9 +455,15 @@ impl PlasmoVoiceMod {
         if !voice.udp_confirmed
             && voice.last_probe_ms.is_none_or(|last| timestamp_ms.saturating_sub(last) >= UDP_PROBE_INTERVAL_MS)
         {
-            if let Some((server_host, port, secret)) = voice.session.udp_endpoint()
+            if let Some((announced_host, port, secret)) = voice.session.udp_endpoint()
                 .map(|(host, port, secret)| (host.to_owned(), port, *secret))
             {
+                let Some(server_host) = resolved_voice_host(&announced_host, fallback_host) else {
+                    voice.set_error(
+                        "Plasmo Voice announced 0.0.0.0 but Horizon did not expose the Minecraft server address",
+                    );
+                    return;
+                };
                 let probe = ping_datagram(secret, timestamp_ms, Some((server_host.clone(), port)));
                 match probe.encode() {
                     Ok(bytes) => {
@@ -711,7 +759,8 @@ impl Hooks for PlasmoVoiceMod {
         }
 
         self.open_udp_socket_if_needed(host, timestamp_ms);
-        self.tick_udp(timestamp_ms);
+        let fallback_host = minecraft_server_host(host);
+        self.tick_udp(timestamp_ms, fallback_host.as_deref());
 
         let pending_control = {
             let mut voice = lock_recover(&self.voice);
