@@ -43,7 +43,7 @@ pub fn create_capture_pipeline(
 /// Drain native microphone PCM and send complete encrypted Plasmo Opus frames.
 /// Returns the number of UDP frames successfully sent. The caller owns activation/PTT state.
 pub fn capture_and_send(
-    audio: &VoiceAudio,
+    audio: &mut VoiceAudio,
     pipeline: &mut VoiceCapturePipeline,
     gate: &VoiceTransmitGate,
     transport: &UdpVoiceTransport,
@@ -64,7 +64,7 @@ pub fn capture_and_send(
 /// layout and queue it for playback. Spatial attenuation/panning should be applied by
 /// the host mixer before this function when the source is positional.
 pub fn queue_decoded_frame(
-    audio: &VoiceAudio,
+    audio: &mut VoiceAudio,
     pcm: &[f32],
     input_sample_rate: u32,
     input_channels: u8,

@@ -41,7 +41,5 @@ impl VoiceAudio {
  pub fn output_format(&self)->AudioFormat{self.output_format}
  pub fn read_capture(&mut self,max_samples:usize)->Vec<f32>{let count=max_samples.min(self.capture.len());let mut out=vec![0.0;count];let read=self.capture.pop(&mut out);out.truncate(read);out}
  pub fn queue_playback(&mut self,samples:&[f32]){let _=self.playback.push(samples);}
- /// The playback callback owns the consumer endpoint; clearing is performed by stream restart.
- pub fn clear_playback(&mut self){}
  pub fn is_open(&self)->bool{let _=(&self.input,&self.output);true}
 }
