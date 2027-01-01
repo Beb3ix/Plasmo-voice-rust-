@@ -2,6 +2,15 @@ name: HMOD prototype
 
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - 'integration/horizon/hmod/**'
+      - 'crates/horizon-voice-audio/**'
+      - 'crates/horizon-voice-protocol/**'
+      - 'crates/horizon-voice-runtime/**'
+      - 'crates/horizon-voice-session/**'
+      - 'crates/horizon-voice-udp/**'
+      - '.github/workflows/hmod-prototype.yml'
   push:
     paths:
       - 'integration/horizon/hmod/**'
