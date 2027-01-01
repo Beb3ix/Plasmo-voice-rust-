@@ -7,7 +7,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use horizon_voice_audio::{
-    AudioError, InsertResult, JitterBuffer, PlayoutFrame, VoiceCaptureEncoder, VoiceDecoder, FRAME_SAMPLES,
+    AudioError, InsertResult, JitterBuffer, PlayoutFrame, VoiceCaptureEncoder, VoiceDecoder,
+    VoiceSourceDecoder, FRAME_SAMPLES,
 };
 use horizon_voice_protocol::{
     ControlPacket, Datagram, VoicePacket, VoiceSourceExtra, VoiceSourceInfo,
@@ -31,7 +32,7 @@ impl std::fmt::Display for RouterError {
         match self {
             Self::Audio(error) => write!(f, "voice audio error: {error}"),
             Self::UnsupportedCodec(codec) => write!(f, "unsupported Plasmo Voice source codec: {codec}"),
-            Self::MalformedPcmLength(length) => write!(f, "raw PCM payload has an odd byte count: {length}"),
+            Self::MalformedPcmLength(length) => write!(f, "raw PCM payload has an invalid byte/channel alignment: {length}"),
             Self::WrongPacketDirection => f.write_str("received a serverbound voice packet on the client"),
             Self::UnknownSource(id) => write!(f, "unknown voice source: {}", hex_id(id)),
         }
@@ -99,41 +100,31 @@ pub enum VoicePlayout {
     Ended { source_id: [u8; 16] },
 }
 
-enum Decoder {
-    Opus(VoiceDecoder),
-    RawPcm { channels: u8 },
-}
+struct Decoder(VoiceSourceDecoder);
+
 impl Decoder {
     fn new(info: &VoiceSourceInfo) -> Result<Self, RouterError> {
         let channels = if info.stereo { 2 } else { 1 };
-        match info.decoder_info.as_ref() {
-            Some(codec) if codec.name.eq_ignore_ascii_case("opus") => {
-                Ok(Self::Opus(VoiceDecoder::new(channels)?))
-            }
-            Some(codec) => Err(RouterError::UnsupportedCodec(codec.name.clone())),
-            None => Ok(Self::RawPcm { channels }),
-        }
+        let codec = info.decoder_info.as_ref().map(|codec| codec.name.as_str());
+        VoiceSourceDecoder::new(channels, codec)
+            .map(Self)
+            .map_err(map_audio_error)
     }
 
     fn channels(&self) -> u8 {
-        match self { Self::Opus(decoder) => decoder.channels(), Self::RawPcm { channels } => *channels }
+        self.0.channels()
     }
 
     fn decode(&mut self, packet: Option<&[u8]>) -> Result<Vec<f32>, RouterError> {
-        match self {
-            Self::Opus(decoder) => Ok(decoder.decode_20ms(packet)?),
-            Self::RawPcm { channels } => match packet {
-                None => Ok(vec![0.0; FRAME_SAMPLES * usize::from(*channels)]),
-                Some(bytes) => {
-                    if bytes.len() % 2 != 0 {
-                        return Err(RouterError::MalformedPcmLength(bytes.len()));
-                    }
-                    Ok(bytes.chunks_exact(2).map(|pair| {
-                        f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 32768.0
-                    }).collect())
-                }
-            },
-        }
+        self.0.decode_20ms(packet).map_err(map_audio_error)
+    }
+}
+
+fn map_audio_error(error: AudioError) -> RouterError {
+    match error {
+        AudioError::UnsupportedCodec(codec) => RouterError::UnsupportedCodec(codec),
+        AudioError::MalformedPcmLength(length) => RouterError::MalformedPcmLength(length),
+        error => RouterError::Audio(error),
     }
 }
 
