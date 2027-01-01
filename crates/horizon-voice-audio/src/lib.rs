@@ -505,7 +505,6 @@ struct TimedFrame {
 pub struct JitterBuffer {
     frames: BTreeMap<i64, TimedFrame>,
     next_sequence: Option<i64>,
-    prebuffer_frames: usize,
     capacity: usize,
     end_sequence: Option<i64>,
     consecutive_losses: usize,
@@ -537,7 +536,6 @@ impl JitterBuffer {
         Self {
             frames: BTreeMap::new(),
             next_sequence: None,
-            prebuffer_frames: delay_frames.max(1),
             capacity: capacity.min(100),
             end_sequence: None,
             consecutive_losses: 0,
@@ -623,9 +621,28 @@ impl JitterBuffer {
     /// its scheduled deadline; PLC is emitted no faster than one frame per 20ms.
     pub fn pop_next_at(&mut self, now_ms: i64) -> PlayoutFrame {
         if self.frames.is_empty() {
-            if self.end_sequence.is_some() {
-                self.reset();
-                return PlayoutFrame::Ended;
+            if let Some(end) = self.end_sequence {
+                if self.last_sequence < 0 || self.last_sequence >= end {
+                    self.reset();
+                    return PlayoutFrame::Ended;
+                }
+                let missing = self.last_sequence.saturating_add(1);
+                let scheduled = self.anchor_time_ms.map_or(now_ms, |anchor| self.scheduled_time(anchor, missing));
+                if now_ms < scheduled { return PlayoutFrame::Waiting; }
+                if now_ms >= scheduled.saturating_add(self.stale_hole_ms)
+                    || self.consecutive_losses >= self.max_plc_packets
+                {
+                    self.reset();
+                    return PlayoutFrame::Ended;
+                }
+                if self.last_plc_time_ms.is_none_or(|last| now_ms >= last.saturating_add(20)) {
+                    self.last_sequence = missing;
+                    self.next_sequence = Some(missing.saturating_add(1));
+                    self.last_plc_time_ms = Some(now_ms);
+                    self.consecutive_losses += 1;
+                    return PlayoutFrame::Lost;
+                }
+                return PlayoutFrame::Waiting;
             }
             return PlayoutFrame::Waiting;
         }
