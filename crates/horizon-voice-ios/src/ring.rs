@@ -55,10 +55,10 @@ mod tests {
     use super::*;
     #[test] fn preserves_order_and_drops_new_samples_when_full() {
         let (mut p, mut c) = bounded(4);
-        assert_eq!(p.push(&[1.0,2.0,3.0,4.0,5.0]),4);
-        let mut a=[0.0;2]; assert_eq!(c.pop(&mut a),2); assert_eq!(a,[1.0,2.0]);
-        assert_eq!(p.push(&[5.0,6.0]),2);
-        let mut b=[0.0;4]; assert_eq!(c.pop(&mut b),4); assert_eq!(b,[3.0,4.0,5.0,6.0]);
+        assert_eq!(p.push(&[0.1,0.2,0.3,0.4,0.5]),4);
+        let mut a=[0.0;2]; assert_eq!(c.pop(&mut a),2); assert_eq!(a,[0.1,0.2]);
+        assert_eq!(p.push(&[0.5,0.6]),2);
+        let mut b=[0.0;4]; assert_eq!(c.pop(&mut b),4); assert_eq!(b,[0.3,0.4,0.5,0.6]);
     }
     #[test] fn sanitizes_samples() {
         let (mut p,mut c)=bounded(4); p.push(&[f32::NAN,f32::INFINITY,-2.0,0.5]);
@@ -69,9 +69,9 @@ mod tests {
     }
     #[test] fn transfers_between_threads() {
         let (mut p,mut c)=bounded(64);
-        let writer=std::thread::spawn(move||{for i in 0..2000 {while p.push(&[i as f32])==0 {std::thread::yield_now();}}});
+        let writer=std::thread::spawn(move||{for i in 0..2000 {while p.push(&[(i as f32)/2000.0])==0 {std::thread::yield_now();}}});
         let reader=std::thread::spawn(move||{let mut values=Vec::new();let mut one=[0.0];while values.len()<2000 {if c.pop(&mut one)==1 {values.push(one[0]);}else{std::thread::yield_now();}}values});
         writer.join().unwrap(); let values=reader.join().unwrap();
-        for (i,v) in values.into_iter().enumerate(){assert_eq!(v,i as f32);}
+        for (i,v) in values.into_iter().enumerate(){assert_eq!(v,(i as f32)/2000.0);}
     }
 }
