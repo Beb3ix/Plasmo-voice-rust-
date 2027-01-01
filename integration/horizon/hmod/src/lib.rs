@@ -401,12 +401,15 @@ impl PlasmoVoiceMod {
             return;
         }
 
-        let next_playout = voice.last_playout_ms.get_or_insert(timestamp_ms);
+        // Keep the frame clock in a local copy. Holding a mutable borrow of
+        // last_playout_ms while routing frames would borrow all of VoiceClientState
+        // through the MutexGuard and prevent the router/stream fields from updating.
+        let mut next_playout = voice.last_playout_ms.unwrap_or(timestamp_ms);
         let mut slots = 0usize;
-        while timestamp_ms.saturating_sub(*next_playout) >= AUDIO_FRAME_INTERVAL_MS
+        while timestamp_ms.saturating_sub(next_playout) >= AUDIO_FRAME_INTERVAL_MS
             && slots < 4
         {
-            *next_playout = next_playout.saturating_add(AUDIO_FRAME_INTERVAL_MS);
+            next_playout = next_playout.saturating_add(AUDIO_FRAME_INTERVAL_MS);
             slots += 1;
 
             let source_ids = voice.audio.source_ids().copied().collect::<Vec<_>>();
@@ -469,6 +472,7 @@ impl PlasmoVoiceMod {
             }
         }
 
+        voice.last_playout_ms = Some(next_playout);
         let active_sources = voice.audio.source_ids().copied().collect::<HashSet<_>>();
         voice.streams.retain(|source_id, _| active_sources.contains(source_id));
     }
