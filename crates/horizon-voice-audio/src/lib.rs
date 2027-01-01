@@ -59,6 +59,7 @@ pub enum AudioError {
     EncodedFrameTooLarge(usize),
     UnsupportedCodec(String),
     MalformedPcmLength(usize),
+    InvalidSpatialConfig,
     Codec(String),
 }
 
@@ -738,6 +739,97 @@ impl JitterBuffer {
     }
 }
 
+
+/// World-space position used by the portable spatial audio mixer.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SpatialPosition {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+}
+
+/// Configuration for distance attenuation and equal-power stereo panning.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpatialAudioConfig {
+    /// Distance at which attenuation begins.
+    pub reference_distance: f32,
+    /// Distance at which the source becomes silent.
+    pub max_distance: f32,
+    /// Output multiplier applied after distance attenuation.
+    pub output_gain: f32,
+}
+
+impl Default for SpatialAudioConfig {
+    fn default() -> Self {
+        Self { reference_distance: 1.0, max_distance: 32.0, output_gain: 1.0 }
+    }
+}
+
+/// Portable mono-to-stereo spatializer. The host supplies world positions and
+/// the listener's normalized horizontal right vector; no engine types leak in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpatialAudioMixer {
+    config: SpatialAudioConfig,
+}
+
+impl SpatialAudioMixer {
+    pub fn new(config: SpatialAudioConfig) -> Result<Self, AudioError> {
+        if !config.reference_distance.is_finite()
+            || !config.max_distance.is_finite()
+            || !config.output_gain.is_finite()
+            || config.reference_distance <= 0.0
+            || config.max_distance <= config.reference_distance
+            || !(0.0..=2.0).contains(&config.output_gain)
+        {
+            return Err(AudioError::InvalidSpatialConfig);
+        }
+        Ok(Self { config })
+    }
+
+    /// Convert one mono PCM block to interleaved stereo using equal-power pan.
+    /// The listener_right vector is normalized internally in the XZ plane.
+    pub fn spatialize_mono(
+        &self,
+        mono: &[f32],
+        source: SpatialPosition,
+        listener: SpatialPosition,
+        listener_right: [f32; 2],
+    ) -> Vec<f32> {
+        let dx = source.x - listener.x;
+        let dz = source.z - listener.z;
+        let distance = (dx * dx + dz * dz + (source.y - listener.y).powi(2)).sqrt();
+        if !distance.is_finite() || distance >= self.config.max_distance {
+            return vec![0.0; mono.len().saturating_mul(2)];
+        }
+
+        let right_length = (listener_right[0] * listener_right[0]
+            + listener_right[1] * listener_right[1]).sqrt();
+        let pan = if right_length > f32::EPSILON {
+            ((dx * listener_right[0] + dz * listener_right[1])
+                / (distance.max(f32::EPSILON) * right_length)).clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+
+        let span = (self.config.max_distance - self.config.reference_distance).max(f32::EPSILON);
+        let attenuation = if distance <= self.config.reference_distance {
+            1.0
+        } else {
+            (1.0 - (distance - self.config.reference_distance) / span).clamp(0.0, 1.0)
+        } * self.config.output_gain;
+        let left_gain = ((1.0 - pan) * 0.5).sqrt() * attenuation;
+        let right_gain = ((1.0 + pan) * 0.5).sqrt() * attenuation;
+
+        let mut output = Vec::with_capacity(mono.len().saturating_mul(2));
+        for sample in mono {
+            let sample = if sample.is_finite() { sample.clamp(-1.0, 1.0) } else { 0.0 };
+            output.push(sample * left_gain);
+            output.push(sample * right_gain);
+        }
+        output
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1081,6 +1173,67 @@ mod tests {
         buffer.insert_at(2, vec![2], 200);
         assert_eq!(buffer.pop_next_at(259), PlayoutFrame::Waiting);
         assert_eq!(buffer.pop_next_at(260), PlayoutFrame::Packet(vec![2]));
+    }
+
+    #[test]
+    fn spatial_mixer_centers_sources_and_preserves_equal_power() {
+        let mixer = SpatialAudioMixer::new(SpatialAudioConfig::default()).unwrap();
+        let output = mixer.spatialize_mono(
+            &[1.0, -1.0],
+            SpatialPosition { x: 0.0, y: 0.0, z: 2.0 },
+            SpatialPosition::default(),
+            [1.0, 0.0],
+        );
+        assert!((output[0] - output[1]).abs() < 1e-6);
+        assert!((output[0] - 0.5_f32.sqrt()).abs() < 1e-5);
+        assert!((output[2] + output[3]).abs() < 1e-6);
+    }
+
+    #[test]
+    fn spatial_mixer_pans_sources_left_and_right() {
+        let mixer = SpatialAudioMixer::new(SpatialAudioConfig::default()).unwrap();
+        let left = mixer.spatialize_mono(
+            &[1.0], SpatialPosition { x: -2.0, y: 0.0, z: 0.0 },
+            SpatialPosition::default(), [1.0, 0.0],
+        );
+        let right = mixer.spatialize_mono(
+            &[1.0], SpatialPosition { x: 2.0, y: 0.0, z: 0.0 },
+            SpatialPosition::default(), [1.0, 0.0],
+        );
+        assert!(left[0] < left[1]);
+        assert!(right[0] > right[1]);
+    }
+
+    #[test]
+    fn spatial_mixer_attenuates_with_distance_and_silences_out_of_range() {
+        let mixer = SpatialAudioMixer::new(SpatialAudioConfig::default()).unwrap();
+        let near = mixer.spatialize_mono(
+            &[1.0], SpatialPosition { x: 2.0, y: 0.0, z: 0.0 },
+            SpatialPosition::default(), [1.0, 0.0],
+        );
+        let far = mixer.spatialize_mono(
+            &[1.0], SpatialPosition { x: 16.0, y: 0.0, z: 0.0 },
+            SpatialPosition::default(), [1.0, 0.0],
+        );
+        let silent = mixer.spatialize_mono(
+            &[1.0], SpatialPosition { x: 32.0, y: 0.0, z: 0.0 },
+            SpatialPosition::default(), [1.0, 0.0],
+        );
+        assert!(near[0] > far[0]);
+        assert_eq!(silent, vec![0.0, 0.0]);
+    }
+
+    #[test]
+    fn spatial_mixer_rejects_invalid_configuration_and_sanitizes_samples() {
+        assert!(SpatialAudioMixer::new(SpatialAudioConfig {
+            reference_distance: 10.0, max_distance: 5.0, output_gain: 1.0,
+        }).is_err());
+        let mixer = SpatialAudioMixer::new(SpatialAudioConfig::default()).unwrap();
+        let output = mixer.spatialize_mono(
+            &[f32::NAN, 4.0],
+            SpatialPosition::default(), SpatialPosition::default(), [1.0, 0.0],
+        );
+        assert_eq!(output, vec![0.0, 0.0, 1.0, 1.0]);
     }
 
 }
