@@ -76,6 +76,15 @@ jobs:
         run: cargo horizon-mod check
         working-directory: ${{ github.workspace }}/integration/horizon/hmod/plasmo_voice
 
+      - name: Stage portable voice crates for HMOD packaging
+        shell: bash
+        run: |
+          mkdir -p target/horizon-mod/crates
+          for crate in horizon-voice-audio horizon-voice-protocol horizon-voice-session horizon-voice-runtime; do
+            cp -a "../../../../crates/$crate" "target/horizon-mod/crates/$crate"
+          done
+        working-directory: ${{ github.workspace }}/integration/horizon/hmod/plasmo_voice
+
       - name: Build HMOD package
         run: cargo horizon-mod build
         working-directory: ${{ github.workspace }}/integration/horizon/hmod/plasmo_voice
