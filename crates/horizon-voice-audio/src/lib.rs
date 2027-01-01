@@ -259,6 +259,11 @@ impl VoiceSourceDecoder {
         }
     }
 
+    /// Upstream Plasmo Voice performs Opus PLC for mono sources only.
+    pub fn uses_packet_loss_concealment(&self) -> bool {
+        matches!(self, Self::Opus(decoder) if decoder.channels() == 1)
+    }
+
     /// Decode one negotiated 20 ms source frame. None invokes Opus PLC or silence for PCM.
     pub fn decode_20ms(&mut self, packet: Option<&[u8]>) -> Result<Vec<f32>, AudioError> {
         match self {
