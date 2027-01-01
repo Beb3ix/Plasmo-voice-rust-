@@ -10,6 +10,8 @@ pub use horizon_voice_runtime as runtime;
 pub use horizon_voice_session as session;
 pub use horizon_voice_udp as udp;
 
+pub use horizon_voice_audio::{SpatialAudioConfig, SpatialAudioMixer, SpatialPosition};
+
 pub use horizon_voice_runtime::{
     DecodedVoiceFrame, SelfSourceStatus, VoiceAudioRouter, VoiceCapturePipeline,
     VoicePlayout, VoiceRuntime, VoiceTransmitGate,
