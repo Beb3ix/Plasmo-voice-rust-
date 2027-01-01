@@ -534,6 +534,20 @@ impl Hooks for PlasmoVoiceMod {
                     }
                     voice.stream_errors.clear();
                     voice.audio.clear();
+                    if let Some(sample_rate) = voice.session.negotiated_config()
+                        .map(|config| config.sample_rate)
+                    {
+                        match AudioFormat::new(sample_rate) {
+                            Ok(format) => {
+                                if let Err(error) = voice.audio.set_audio_format(format) {
+                                    voice.set_error(format!("voice audio format reset failed: {error}"));
+                                }
+                            }
+                            Err(error) => {
+                                voice.set_error(format!("invalid negotiated voice format: {error}"));
+                            }
+                        }
+                    }
                     voice.udp_confirmed = false;
                     voice.last_probe_ms = None;
                     voice.last_playout_ms = Some(timestamp_ms);
