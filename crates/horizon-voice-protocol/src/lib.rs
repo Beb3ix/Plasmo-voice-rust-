@@ -1373,7 +1373,7 @@ impl ControlPacket {
     }
 
     /// Encode the serverbound player-state packet. This is packet ID 11
-    /// in Plasmo Voice 2.2.1 and is sent after the client has received its config.
+    /// in Plasmo Voice 2.2.2 and is sent after the client has received its config.
     pub fn encode_player_state(voice_disabled: bool, microphone_muted: bool) -> Vec<u8> {
         vec![11, u8::from(voice_disabled), u8::from(microphone_muted)]
     }
@@ -1798,7 +1798,7 @@ mod control_tests {
             vec![11, 0, 1]
         );
         let encoded =
-            ControlPacket::encode_player_info(false, false, "26.3", "2.2.1", &[1, 2]).unwrap();
+            ControlPacket::encode_player_info(false, false, "26.3", "2.2.2", &[1, 2]).unwrap();
         assert_eq!(encoded[0..3], [10, 0, 0]);
         assert_eq!(
             ControlPacket::decode_clientbound(&[99, 7, 8]).unwrap(),
@@ -1982,7 +1982,7 @@ impl fmt::Display for TransportError {
 }
 impl std::error::Error for TransportError {}
 
-/// Plasmo Voice 2.2.1's negotiated packet-encryption algorithm.
+/// Plasmo Voice 2.2.2's negotiated packet-encryption algorithm.
 pub const ENCRYPTION_AES_CBC_PKCS5: &str = "AES/CBC/PKCS5Padding";
 const AES_BLOCK_LEN: usize = 16;
 const MAX_ENCRYPTED_AUDIO_FRAME: usize = MAX_AUDIO_FRAME;
