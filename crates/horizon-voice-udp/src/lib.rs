@@ -292,10 +292,20 @@ mod tests {
         }.encode().unwrap();
         server.send_to(&response, client_addr).unwrap();
 
-        assert_eq!(
-            transport.try_recv(&session, 1_001).unwrap(),
-            Some(UdpEvent::Connected)
-        );
+        // The socket is non-blocking. Allow the kernel's UDP receive queue to
+        // observe the loopback response instead of assuming send_to and recv
+        // become visible in the same scheduling slice on every OS.
+        let deadline = std::time::Instant::now() + Duration::from_millis(250);
+        let connected = loop {
+            if let Some(event) = transport.try_recv(&session, 1_001).unwrap() {
+                break Some(event);
+            }
+            if std::time::Instant::now() >= deadline {
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        assert_eq!(connected, Some(UdpEvent::Connected));
         session.mark_udp_connected().unwrap();
         assert_eq!(transport.health(1_001), UdpHealth::Connected);
 
