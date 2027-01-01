@@ -1370,4 +1370,26 @@ mod tests {
         };
         assert!((frame.pcm[0] - 0.5).abs() < 0.001);
     }
+    #[test]
+    fn pending_audio_preserves_original_arrival_times_until_source_info() {
+        let mut router = VoiceAudioRouter::new();
+        let source_id = [0x5b; 16];
+        for (sequence, arrival_ms) in [(1, 100), (2, 120), (3, 140)] {
+            router.push_datagram(
+                &source_packet(source_id, sequence, opus_frame()),
+                arrival_ms,
+            ).unwrap();
+        }
+
+        // SourceInfo arrives after the packets. It must not reset their jitter
+        // schedule to the metadata arrival time.
+        router.register_source(source_info(source_id, false, [0x44; 16]), 300).unwrap();
+        assert_eq!(router.next_playout_at(&source_id, 159).unwrap(), None);
+        let Some(VoicePlayout::Frame(frame)) = router.next_playout_at(&source_id, 160).unwrap() else {
+            panic!("expected first frame at the original arrival-based deadline");
+        };
+        assert_eq!(frame.source_id, source_id);
+        assert_eq!(frame.channels, 1);
+    }
+
 }
