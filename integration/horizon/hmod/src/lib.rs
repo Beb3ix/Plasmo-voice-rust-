@@ -454,7 +454,7 @@ impl PlasmoVoiceMod {
 
             let source_ids = voice.audio.source_ids().copied().collect::<Vec<_>>();
             for source_id in source_ids {
-                match voice.audio.next_playout(&source_id) {
+                match voice.audio.next_playout_at(&source_id, timestamp_ms) {
                     Ok(Some(VoicePlayout::Frame(frame))) => {
                         if !voice.receive_enabled || voice.deafened {
                             continue;
