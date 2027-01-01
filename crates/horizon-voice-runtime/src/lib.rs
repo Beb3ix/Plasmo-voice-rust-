@@ -479,7 +479,7 @@ impl VoiceAudioRouter {
         match source.jitter.pop_next() {
             PlayoutFrame::Waiting => Ok(None),
             PlayoutFrame::Ended => {
-                source.decoder = Decoder::new(&source.info)?;
+                source.decoder = Decoder::new(&source.info, source.format)?;
                 Ok(Some(VoicePlayout::Ended { source_id: *source_id }))
             }
             PlayoutFrame::Packet(packet) => {
