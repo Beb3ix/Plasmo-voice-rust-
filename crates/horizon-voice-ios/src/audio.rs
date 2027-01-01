@@ -2,7 +2,8 @@
 use crate::ring::{self, Consumer, Producer};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream};
-const QUEUE_SECONDS: usize = 2;
+// Keep at most 250 ms of queued audio to limit stale voice latency.
+const QUEUE_DIVISOR: usize = 4;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AudioFormat { pub sample_rate: u32, pub channels: u16 }
 #[derive(Debug)]
@@ -30,8 +31,8 @@ impl VoiceAudio {
   let input_format=AudioFormat{sample_rate:input_config.sample_rate.0,channels:input_config.channels};
   let output_format=AudioFormat{sample_rate:output_config.sample_rate.0,channels:output_config.channels};
   if input_format.sample_rate==0||input_format.channels==0||output_format.sample_rate==0||output_format.channels==0{return Err(VoiceAudioError::Device("iOS returned an invalid audio format".into()));}
-  let (mut capture_writer,capture)=ring::bounded(input_format.sample_rate as usize*input_format.channels as usize*QUEUE_SECONDS);
-  let (playback,mut playback_reader)=ring::bounded(output_format.sample_rate as usize*output_format.channels as usize*QUEUE_SECONDS);
+  let (mut capture_writer,capture)=ring::bounded(input_format.sample_rate as usize*input_format.channels as usize/QUEUE_DIVISOR);
+  let (playback,mut playback_reader)=ring::bounded(output_format.sample_rate as usize*output_format.channels as usize/QUEUE_DIVISOR);
   let input=input_device.build_input_stream(&input_config,move|samples:&[f32],_|{let _=capture_writer.push(samples);},|e|eprintln!("TAD Voice iOS microphone stream error: {e}"),None).map_err(|e|VoiceAudioError::Stream(e.to_string()))?;
   let output=output_device.build_output_stream(&output_config,move|samples:&mut[f32],_|{let read=playback_reader.pop(samples);samples[read..].fill(0.0);},|e|eprintln!("TAD Voice iOS speaker stream error: {e}"),None).map_err(|e|VoiceAudioError::Stream(e.to_string()))?;
   input.play().map_err(|e|VoiceAudioError::Stream(e.to_string()))?; output.play().map_err(|e|VoiceAudioError::Stream(e.to_string()))?;
@@ -41,5 +42,6 @@ impl VoiceAudio {
  pub fn output_format(&self)->AudioFormat{self.output_format}
  pub fn read_capture(&mut self,max_samples:usize)->Vec<f32>{let count=max_samples.min(self.capture.len());let mut out=vec![0.0;count];let read=self.capture.pop(&mut out);out.truncate(read);out}
  pub fn queue_playback(&mut self,samples:&[f32]){let _=self.playback.push(samples);}
+ pub fn clear_playback(&mut self) { self.playback.request_clear(); }
  pub fn is_open(&self)->bool{let _=(&self.input,&self.output);true}
 }
