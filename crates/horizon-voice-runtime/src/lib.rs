@@ -7,8 +7,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use horizon_voice_audio::{
-    AudioError, InsertResult, JitterBuffer, PlayoutFrame, VoiceCaptureEncoder, VoiceDecoder,
-    VoiceSourceDecoder, FRAME_SAMPLES,
+    AudioError, InsertResult, JitterBuffer, PlayoutFrame, VoiceCaptureEncoder,
+    VoiceSourceDecoder,
 };
 use horizon_voice_protocol::{
     ControlPacket, Datagram, VoicePacket, VoiceSourceExtra, VoiceSourceInfo,
