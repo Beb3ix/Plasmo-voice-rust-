@@ -1314,7 +1314,7 @@ mod tests {
         connection.extend_from_slice(&[0, 9]);
         connection.extend_from_slice(b"127.0.0.1");
         connection.extend_from_slice(&25565u32.to_be_bytes());
-        runtime.handle_control_payload(&connection, "26.3", "2.2.1", 0).unwrap();
+        runtime.handle_control_payload(&connection, "26.3", "2.2.2", 0).unwrap();
         runtime.mark_udp_socket_open().unwrap();
         runtime.handle_udp_event(UdpEvent::Connected, 1).unwrap();
         assert_eq!(runtime.session().state(), horizon_voice_session::VoiceSessionState::AwaitingConfig);
