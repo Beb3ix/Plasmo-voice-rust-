@@ -505,6 +505,7 @@ struct TimedFrame {
 pub struct JitterBuffer {
     frames: BTreeMap<i64, TimedFrame>,
     next_sequence: Option<i64>,
+    legacy_prebuffer_frames: usize,
     capacity: usize,
     end_sequence: Option<i64>,
     consecutive_losses: usize,
@@ -536,6 +537,7 @@ impl JitterBuffer {
         Self {
             frames: BTreeMap::new(),
             next_sequence: None,
+            legacy_prebuffer_frames: delay_frames.clamp(1, capacity.min(100)),
             capacity: capacity.min(100),
             end_sequence: None,
             consecutive_losses: 0,
@@ -609,6 +611,12 @@ impl JitterBuffer {
     /// Compatibility polling API with a synthetic monotonic clock. Hosts
     /// should use pop_next_at with their real monotonic timestamp.
     pub fn pop_next(&mut self) -> PlayoutFrame {
+        if self.next_sequence.is_none()
+            && self.end_sequence.is_none()
+            && self.frames.len() < self.legacy_prebuffer_frames
+        {
+            return PlayoutFrame::Waiting;
+        }
         let base = self.legacy_clock_ms.unwrap_or_else(|| {
             self.anchor_time_ms.unwrap_or(0).saturating_add(self.delay_ms)
         });
