@@ -1,0 +1,18 @@
+[package]
+name = "horizon-voice-ios"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "iOS-only CoreAudio adapter and Plasmo voice runtime bridge"
+
+[dependencies]
+horizon-voice-runtime = { path = "../horizon-voice-runtime" }
+horizon-voice-session = { path = "../horizon-voice-session" }
+horizon-voice-udp = { path = "../horizon-voice-udp" }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+cpal = { version = "0.16", default-features = false }
+
+[lints]
+workspace = true
