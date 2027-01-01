@@ -86,6 +86,7 @@ impl std::fmt::Debug for DecodedVoiceFrame {
             .field("source_id", &self.source_id)
             .field("sample_count", &self.pcm.len())
             .field("pcm", &"[REDACTED]")
+            .field("sample_rate", &self.sample_rate)
             .field("channels", &self.channels)
             .field("distance", &self.distance)
             .field("source_state", &self.source_state)
@@ -114,6 +115,7 @@ impl Decoder {
 
     fn channels(&self) -> u8 { self.0.channels() }
     fn sample_rate(&self) -> u32 { self.0.sample_rate() }
+    fn uses_packet_loss_concealment(&self) -> bool { self.0.uses_packet_loss_concealment() }
 
     fn decode(&mut self, packet: Option<&[u8]>) -> Result<Vec<f32>, RouterError> {
         self.0.decode_20ms(packet).map_err(map_audio_error)
@@ -503,7 +505,7 @@ impl VoiceAudioRouter {
                     channels: source.decoder.channels(),
                     distance: source.distance,
                     source_state: source.source_state,
-                    packet_loss_concealment: true,
+                    packet_loss_concealment: source.decoder.uses_packet_loss_concealment(),
                 })))
             }
         }
