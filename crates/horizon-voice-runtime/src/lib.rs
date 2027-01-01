@@ -1418,7 +1418,7 @@ mod tests {
                 220 + sequence * 20,
             ).unwrap();
         }
-        let Some(VoicePlayout::Frame(frame)) = router.next_playout_at(&source_id, 320).unwrap() else {
+        let Some(VoicePlayout::Frame(frame)) = router.next_playout_at(&source_id, 360).unwrap() else {
             panic!("expected fresh audio after deafen is released");
         };
         assert_eq!(frame.source_id, source_id);
