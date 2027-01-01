@@ -42,8 +42,9 @@ struct Channel {
 }
 /// A decoded Plasmo Voice source waiting for the output callback.
 struct VoicePlayback {
-    /// Interleaved 48 kHz mono/stereo PCM samples.
+    /// Interleaved PCM samples at the source's negotiated rate.
     samples: VecDeque<f32>,
+    sample_rate: u32,
     channels: usize,
     phase: f64,
     /// None means listener-relative audio; otherwise world-space source position.
@@ -536,7 +537,7 @@ fn mix(mixer: &mut Mixer, data: &mut [f32], channels: usize, rate: u32) {
         }
     }
     // Mix decoded Plasmo Voice sources through the same spatial output path.
-    // The source clock is 48 kHz; linear interpolation adapts it to the device rate.
+    // Linear interpolation adapts each negotiated source clock to the device rate.
     let mut drained = Vec::new();
     for (source_id, voice) in &mut mixer.voice_channels {
         let voice_frames = voice.samples.len() / voice.channels;
@@ -570,7 +571,7 @@ fn mix(mixer: &mut Mixer, data: &mut [f32], channels: usize, rate: u32) {
                 stereo_gains(dot(delta, right), dot(delta, up), dot(delta, forward));
             [left, right]
         };
-        let step = f64::from(48_000u32) / f64::from(rate.max(1));
+        let step = f64::from(voice.sample_rate) / f64::from(rate.max(1));
         for output_frame in data.chunks_mut(channels) {
             let index = voice.phase as usize;
             if index >= voice_frames {
@@ -871,11 +872,18 @@ impl Audio {
             backend: &mut self.backend,
         }
     }
-    /// Append decoded 48 kHz voice PCM to a source's bounded playout queue.
-    /// Mono frames contain 960 samples; stereo frames contain 1,920 interleaved samples.
-    pub fn push_voice_pcm(&mut self, source_id: [u8; 16], samples: &[f32], channels: u8) -> bool {
+    /// Append decoded voice PCM to a source's bounded playout queue.
+    /// `sample_rate` is the negotiated Plasmo Voice source rate.
+    pub fn push_voice_pcm(
+        &mut self,
+        source_id: [u8; 16],
+        samples: &[f32],
+        channels: u8,
+        sample_rate: u32,
+    ) -> bool {
         let channels = usize::from(channels);
         if !(channels == 1 || channels == 2)
+            || !(8_000..=192_000).contains(&sample_rate)
             || samples.is_empty()
             || samples.len() % channels != 0
             || samples.iter().any(|sample| !sample.is_finite())
@@ -890,23 +898,25 @@ impl Audio {
             .entry(source_id)
             .or_insert_with(|| VoicePlayback {
                 samples: VecDeque::new(),
+                sample_rate,
                 channels,
                 phase: 0.0,
                 at: None,
                 gain: 1.0,
                 max_distance: None,
             });
-        if voice.channels != channels {
+        if voice.channels != channels || voice.sample_rate != sample_rate {
             voice.samples.clear();
             voice.phase = 0.0;
             voice.channels = channels;
+            voice.sample_rate = sample_rate;
         }
-        const MAX_QUEUED_FRAMES: usize = 48_000; // one second per source
+        let max_queued_frames = sample_rate as usize; // one second per source
         let incoming_frames = samples.len() / channels;
-        if incoming_frames >= MAX_QUEUED_FRAMES {
+        if incoming_frames >= max_queued_frames {
             voice.samples.clear();
             voice.samples.extend(
-                samples[samples.len() - MAX_QUEUED_FRAMES * channels..]
+                samples[samples.len() - max_queued_frames * channels..]
                     .iter()
                     .copied(),
             );
@@ -915,8 +925,8 @@ impl Audio {
         }
         let current_frames = voice.samples.len() / channels;
         let excess = current_frames + incoming_frames;
-        if excess > MAX_QUEUED_FRAMES {
-            let drop_frames = excess - MAX_QUEUED_FRAMES;
+        if excess > max_queued_frames {
+            let drop_frames = excess - max_queued_frames;
             for _ in 0..drop_frames * channels {
                 voice.samples.pop_front();
             }
@@ -940,6 +950,7 @@ impl Audio {
                 .entry(source_id)
                 .or_insert_with(|| VoicePlayback {
                     samples: VecDeque::new(),
+                    sample_rate: 48_000,
                     channels: 1,
                     phase: 0.0,
                     at: None,
@@ -1307,6 +1318,7 @@ mod tests {
             [0x11; 16],
             VoicePlayback {
                 samples: VecDeque::from(vec![0.25, 0.5, 0.75, 1.0]),
+                sample_rate: 48_000,
                 channels: 1,
                 phase: 0.0,
                 at: None,
@@ -1327,6 +1339,7 @@ mod tests {
             [0x22; 16],
             VoicePlayback {
                 samples: VecDeque::from(vec![1.0; 8]),
+                sample_rate: 48_000,
                 channels: 1,
                 phase: 0.0,
                 at: Some([-8.0, 0.0, 0.0]),
@@ -1342,12 +1355,36 @@ mod tests {
     }
 
     #[test]
+    fn voice_source_resamples_negotiated_rate_to_device_rate() {
+        let mut mixer = Mixer::default();
+        mixer.voice_channels.insert(
+            [0x44; 16],
+            VoicePlayback {
+                samples: VecDeque::from(vec![0.0, 1.0, 0.0]),
+                sample_rate: 24_000,
+                channels: 1,
+                phase: 0.0,
+                at: None,
+                gain: 1.0,
+                max_distance: None,
+            },
+        );
+        let mut output = [0.0; 8];
+        mix(&mut mixer, &mut output, 2, 48_000);
+        // 24 kHz voice input advances half a source frame per 48 kHz output frame.
+        assert!((output[0] - 0.0).abs() < 1e-6);
+        assert!((output[2] - 0.5).abs() < 1e-6);
+        assert!((output[4] - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
     fn voice_source_resamples_48khz_pcm_to_device_rate() {
         let mut mixer = Mixer::default();
         mixer.voice_channels.insert(
             [0x33; 16],
             VoicePlayback {
                 samples: VecDeque::from((0..96).map(|i| i as f32 / 96.0).collect::<Vec<_>>()),
+                sample_rate: 48_000,
                 channels: 1,
                 phase: 0.0,
                 at: None,

@@ -14,6 +14,7 @@ This repository provides a launcher-independent Rust client SDK for the original
 - [x] Control-channel lifecycle, RSA handshake and UDP session state machine
 - [x] Connected non-blocking UDP socket with Plasmo ping probe/reply and 7 s / 30 s keep-alive thresholds
 - [x] Per-source Opus/PCM receive routing, bounded pending-source queue, source-info requests and source-end handling
+- [x] Negotiated sample-rate/frame-size handling for receive decoders and microphone encoding
 - [x] Portable PCM-to-Opus capture pipeline with encrypted UDP PlayerAudio transmission and TCP PlayerAudioEnd payload
 - [x] Unified portable runtime facade joining control events to per-source audio playout
 - [x] Per-source/per-player mute and global deafen state with immediate queue flushing
@@ -59,7 +60,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 The target is the original Plasmo Voice 2.2.x server protocol on Paper. No server-side Horizon plugin or protocol modification is intended. The core is launcher-independent: Horizon desktop, Horizon iOS, Voxel iOS and other compatible hosts use the same plasmo-voice-sdk crate. Each host supplies only its platform audio, input, Minecraft connection and UI adapter.
 
-The portable runtime now joins control negotiation, UDP socket-open/Ping readiness, keep-alive and per-source receive playout. plasmo-voice-sdk exposes a shared VoiceSettings model and toolkit-neutral VoiceUiState/VoiceUiAction contract so the desktop settings UI and mobile in-game Voice panels can be implemented independently without forking protocol code. The host still executes control-channel and UDP actions, polls the socket, feeds real microphone PCM into the capture pipeline, schedules 20 ms playout, resolves world positions, spatializes/mixes PCM, handles reconnect policy and owns microphone permission, audio session, device capture and the in-game Voice panel. The Horizon integration snapshot under `integration/horizon/` is reference-only and is not compiled by this workspace.
+The portable runtime now joins control negotiation, UDP socket-open/Ping readiness, keep-alive and per-source receive playout. It applies the server's negotiated CaptureInfo sample rate and the upstream 20 ms frame-size calculation to the per-source decoders; decoded frames include their sample rate for host-side resampling. plasmo-voice-sdk exposes a shared VoiceSettings model and toolkit-neutral VoiceUiState/VoiceUiAction contract so the desktop settings UI and mobile in-game Voice panels can be implemented independently without forking protocol code. The host still executes control-channel and UDP actions, polls the socket, feeds real microphone PCM into the capture pipeline, schedules 20 ms playout, resolves world positions, spatializes/mixes PCM, handles reconnect policy and owns microphone permission, audio session, device capture and the in-game Voice panel. The Horizon integration snapshot under `integration/horizon/` is reference-only and is not compiled by this workspace.
 
 ## License
 

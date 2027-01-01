@@ -7,7 +7,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use horizon_voice_audio::{
-    AudioError, InsertResult, JitterBuffer, PlayoutFrame, VoiceCaptureEncoder, VoiceDecoder, FRAME_SAMPLES,
+    AudioError, AudioFormat, InsertResult, JitterBuffer, PlayoutFrame, VoiceCaptureEncoder,
+    VoiceSourceDecoder,
 };
 use horizon_voice_protocol::{
     ControlPacket, Datagram, VoicePacket, VoiceSourceExtra, VoiceSourceInfo,
@@ -31,7 +32,7 @@ impl std::fmt::Display for RouterError {
         match self {
             Self::Audio(error) => write!(f, "voice audio error: {error}"),
             Self::UnsupportedCodec(codec) => write!(f, "unsupported Plasmo Voice source codec: {codec}"),
-            Self::MalformedPcmLength(length) => write!(f, "raw PCM payload has an odd byte count: {length}"),
+            Self::MalformedPcmLength(length) => write!(f, "raw PCM payload has an invalid byte/channel alignment: {length}"),
             Self::WrongPacketDirection => f.write_str("received a serverbound voice packet on the client"),
             Self::UnknownSource(id) => write!(f, "unknown voice source: {}", hex_id(id)),
         }
@@ -69,8 +70,9 @@ pub struct SelfSourceStatus {
 #[derive(Clone, PartialEq)]
 pub struct DecodedVoiceFrame {
     pub source_id: [u8; 16],
-    /// Interleaved normalized f32 PCM at 48 kHz.
+    /// Interleaved normalized f32 PCM at the negotiated server sample rate.
     pub pcm: Vec<f32>,
+    pub sample_rate: u32,
     pub channels: u8,
     pub distance: i16,
     pub source_state: u8,
@@ -84,6 +86,7 @@ impl std::fmt::Debug for DecodedVoiceFrame {
             .field("source_id", &self.source_id)
             .field("sample_count", &self.pcm.len())
             .field("pcm", &"[REDACTED]")
+            .field("sample_rate", &self.sample_rate)
             .field("channels", &self.channels)
             .field("distance", &self.distance)
             .field("source_state", &self.source_state)
@@ -99,71 +102,65 @@ pub enum VoicePlayout {
     Ended { source_id: [u8; 16] },
 }
 
-enum Decoder {
-    Opus(VoiceDecoder),
-    RawPcm { channels: u8 },
-}
+struct Decoder(VoiceSourceDecoder);
+
 impl Decoder {
-    fn new(info: &VoiceSourceInfo) -> Result<Self, RouterError> {
+    fn new(info: &VoiceSourceInfo, format: AudioFormat) -> Result<Self, RouterError> {
         let channels = if info.stereo { 2 } else { 1 };
-        match info.decoder_info.as_ref() {
-            Some(codec) if codec.name.eq_ignore_ascii_case("opus") => {
-                Ok(Self::Opus(VoiceDecoder::new(channels)?))
-            }
-            Some(codec) => Err(RouterError::UnsupportedCodec(codec.name.clone())),
-            None => Ok(Self::RawPcm { channels }),
-        }
+        let codec = info.decoder_info.as_ref().map(|codec| codec.name.as_str());
+        VoiceSourceDecoder::new_with_format(channels, codec, format)
+            .map(Self)
+            .map_err(map_audio_error)
     }
 
-    fn channels(&self) -> u8 {
-        match self { Self::Opus(decoder) => decoder.channels(), Self::RawPcm { channels } => *channels }
-    }
+    fn channels(&self) -> u8 { self.0.channels() }
+    fn sample_rate(&self) -> u32 { self.0.sample_rate() }
+    fn uses_packet_loss_concealment(&self) -> bool { self.0.uses_packet_loss_concealment() }
 
     fn decode(&mut self, packet: Option<&[u8]>) -> Result<Vec<f32>, RouterError> {
-        match self {
-            Self::Opus(decoder) => Ok(decoder.decode_20ms(packet)?),
-            Self::RawPcm { channels } => match packet {
-                None => Ok(vec![0.0; FRAME_SAMPLES * usize::from(*channels)]),
-                Some(bytes) => {
-                    if bytes.len() % 2 != 0 {
-                        return Err(RouterError::MalformedPcmLength(bytes.len()));
-                    }
-                    Ok(bytes.chunks_exact(2).map(|pair| {
-                        f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 32768.0
-                    }).collect())
-                }
-            },
-        }
+        self.0.decode_20ms(packet).map_err(map_audio_error)
+    }
+}
+
+fn map_audio_error(error: AudioError) -> RouterError {
+    match error {
+        AudioError::UnsupportedCodec(codec) => RouterError::UnsupportedCodec(codec),
+        AudioError::MalformedPcmLength(length) => RouterError::MalformedPcmLength(length),
+        error => RouterError::Audio(error),
     }
 }
 
 struct SourceStream {
     info: VoiceSourceInfo,
     decoder: Decoder,
+    format: AudioFormat,
     jitter: JitterBuffer,
     distance: i16,
     source_state: u8,
 }
 impl SourceStream {
-    fn new(info: VoiceSourceInfo) -> Result<Self, RouterError> {
-        let decoder = Decoder::new(&info)?;
+    fn new(info: VoiceSourceInfo, format: AudioFormat) -> Result<Self, RouterError> {
+        let decoder = Decoder::new(&info, format)?;
         let source_state = info.state;
         Ok(Self {
             info,
             decoder,
+            format,
             jitter: JitterBuffer::new(3, 32),
             distance: 0,
             source_state,
         })
     }
 
-    fn update(&mut self, info: VoiceSourceInfo) -> Result<(), RouterError> {
+    fn update(&mut self, info: VoiceSourceInfo, format: AudioFormat) -> Result<(), RouterError> {
         let decoder_changed = self.info.stereo != info.stereo
-            || self.info.decoder_info != info.decoder_info;
+            || self.info.decoder_info != info.decoder_info
+            || self.format != format;
         if decoder_changed {
-            self.decoder = Decoder::new(&info)?;
+            self.decoder = Decoder::new(&info, format)?;
             self.jitter.reset();
         }
+        self.format = format;
         self.source_state = info.state;
         self.info = info;
         Ok(())
@@ -183,6 +180,7 @@ struct PendingSource {
 /// Maintains independent decoder and jitter state for each Plasmo Voice source.
 #[derive(Default)]
 pub struct VoiceAudioRouter {
+    audio_format: AudioFormat,
     sources: HashMap<[u8; 16], SourceStream>,
     pending: HashMap<[u8; 16], PendingSource>,
     refresh_requests: BTreeSet<[u8; 16]>,
@@ -193,6 +191,28 @@ pub struct VoiceAudioRouter {
 }
 impl VoiceAudioRouter {
     pub fn new() -> Self { Self::default() }
+    pub fn audio_format(&self) -> AudioFormat { self.audio_format }
+
+    /// Apply the sample rate negotiated in ConfigPacket. Existing source decoders
+    /// are rebuilt atomically and their jitter queues are flushed.
+    pub fn set_audio_format(&mut self, format: AudioFormat) -> Result<(), RouterError> {
+        if self.audio_format == format {
+            return Ok(());
+        }
+        let replacements = self.sources.iter()
+            .map(|(id, source)| Ok((*id, Decoder::new(&source.info, format)?)))
+            .collect::<Result<Vec<_>, RouterError>>()?;
+        for (id, decoder) in replacements {
+            if let Some(source) = self.sources.get_mut(&id) {
+                source.decoder = decoder;
+                source.format = format;
+                source.jitter.reset();
+            }
+        }
+        self.audio_format = format;
+        Ok(())
+    }
+
     pub fn source_count(&self) -> usize { self.sources.len() }
     pub fn pending_source_count(&self) -> usize { self.pending.len() }
     pub fn pending_source_ids(&self) -> impl Iterator<Item = &[u8; 16]> { self.pending.keys() }
@@ -242,7 +262,7 @@ impl VoiceAudioRouter {
             .ok_or(RouterError::UnknownSource(*source_id))?;
         if muted {
             source.jitter.reset();
-            source.decoder = Decoder::new(&source.info)?;
+            source.decoder = Decoder::new(&source.info, source.format)?;
             self.muted_sources.insert(*source_id);
         } else {
             self.muted_sources.remove(source_id);
@@ -273,7 +293,7 @@ impl VoiceAudioRouter {
         if deafened && !self.deafened {
             for source in self.sources.values_mut() {
                 source.jitter.reset();
-                source.decoder = Decoder::new(&source.info)?;
+                source.decoder = Decoder::new(&source.info, source.format)?;
             }
         }
         self.deafened = deafened;
@@ -331,9 +351,9 @@ impl VoiceAudioRouter {
         self.expire_pending(now_ms);
         let id = info.id;
         if let Some(source) = self.sources.get_mut(&id) {
-            source.update(info)?;
+            source.update(info, self.audio_format)?;
         } else {
-            self.sources.insert(id, SourceStream::new(info)?);
+            self.sources.insert(id, SourceStream::new(info, self.audio_format)?);
         }
         self.refresh_requests.remove(&id);
         self.last_source_info_request_ms.remove(&id);
@@ -414,7 +434,7 @@ impl VoiceAudioRouter {
         match packet {
             PendingPacket::Audio { sequence, data, distance, source_state } => {
                 if source.jitter.end_sequence().is_some_and(|end| sequence > end) {
-                    source.decoder = Decoder::new(&source.info)?;
+                    source.decoder = Decoder::new(&source.info, source.format)?;
                 }
                 let result = source.jitter.insert(sequence, data);
                 source.distance = distance;
@@ -461,7 +481,7 @@ impl VoiceAudioRouter {
         match source.jitter.pop_next() {
             PlayoutFrame::Waiting => Ok(None),
             PlayoutFrame::Ended => {
-                source.decoder = Decoder::new(&source.info)?;
+                source.decoder = Decoder::new(&source.info, source.format)?;
                 Ok(Some(VoicePlayout::Ended { source_id: *source_id }))
             }
             PlayoutFrame::Packet(packet) => {
@@ -469,6 +489,7 @@ impl VoiceAudioRouter {
                 Ok(Some(VoicePlayout::Frame(DecodedVoiceFrame {
                     source_id: *source_id,
                     pcm,
+                    sample_rate: source.decoder.sample_rate(),
                     channels: source.decoder.channels(),
                     distance: source.distance,
                     source_state: source.source_state,
@@ -480,10 +501,11 @@ impl VoiceAudioRouter {
                 Ok(Some(VoicePlayout::Frame(DecodedVoiceFrame {
                     source_id: *source_id,
                     pcm,
+                    sample_rate: source.decoder.sample_rate(),
                     channels: source.decoder.channels(),
                     distance: source.distance,
                     source_state: source.source_state,
-                    packet_loss_concealment: true,
+                    packet_loss_concealment: source.decoder.uses_packet_loss_concealment(),
                 })))
             }
         }
@@ -535,7 +557,7 @@ impl VoiceAudioRouter {
     pub fn reset_streams(&mut self) -> Result<(), RouterError> {
         for source in self.sources.values_mut() {
             source.jitter.reset();
-            source.decoder = Decoder::new(&source.info)?;
+            source.decoder = Decoder::new(&source.info, source.format)?;
         }
         self.pending.clear();
         self.refresh_requests.clear();
@@ -545,6 +567,7 @@ impl VoiceAudioRouter {
 
     pub fn clear(&mut self) {
         self.sources.clear();
+        self.audio_format = AudioFormat::default();
         self.pending.clear();
         self.refresh_requests.clear();
         self.last_source_info_request_ms.clear();
@@ -633,17 +656,30 @@ impl VoiceCapturePipeline {
         input_channels: u8,
         output_channels: u8,
     ) -> Result<Self, CapturePipelineError> {
+        Self::new_with_format(input_sample_rate, input_channels, output_channels, AudioFormat::default())
+    }
+
+    /// Construct a capture pipeline using the server-negotiated Opus rate/frame size.
+    pub fn new_with_format(
+        input_sample_rate: u32,
+        input_channels: u8,
+        output_channels: u8,
+        format: AudioFormat,
+    ) -> Result<Self, CapturePipelineError> {
         Ok(Self {
-            encoder: VoiceCaptureEncoder::new_with_channels(
+            encoder: VoiceCaptureEncoder::new_with_format(
                 input_sample_rate,
                 input_channels,
                 output_channels,
+                format,
             )?,
             next_sequence: 0,
         })
     }
 
     pub fn channels(&self) -> u8 { self.encoder.channels() }
+    pub fn sample_rate(&self) -> u32 { self.encoder.sample_rate() }
+    pub fn frame_samples(&self) -> usize { self.encoder.frame_samples() }
     pub fn next_sequence(&self) -> i64 { self.next_sequence }
 
     /// Convert arbitrary microphone callback chunks into numbered 20 ms Opus frames.
@@ -795,8 +831,18 @@ impl VoiceRuntime {
     ) -> Result<Vec<SessionAction>, VoiceRuntimeError> {
         let actions = self.session.handle_control_payload(payload, minecraft_version, mod_version)?;
         for action in &actions {
-            if let SessionAction::ControlEvent(packet) = action {
-                self.audio.apply_control_packet(packet, now_ms)?;
+            match action {
+                SessionAction::Configured => {
+                    if let Some(config) = self.session.negotiated_config() {
+                        let format = AudioFormat::new(config.sample_rate)
+                            .map_err(RouterError::Audio)?;
+                        self.audio.set_audio_format(format)?;
+                    }
+                }
+                SessionAction::ControlEvent(packet) => {
+                    self.audio.apply_control_packet(packet, now_ms)?;
+                }
+                _ => {}
             }
         }
         Ok(actions)
@@ -940,11 +986,17 @@ mod tests {
         VoiceEncoder::new(1).unwrap().encode_20ms(&pcm).unwrap()
     }
 
+    fn stereo_opus_frame() -> Vec<u8> {
+        let pcm = vec![0i16; FRAME_SAMPLES * 2];
+        VoiceEncoder::new(2).unwrap().encode_20ms(&pcm).unwrap()
+    }
+
     #[test]
     fn decoded_frame_debug_redacts_pcm_samples() {
         let frame = DecodedVoiceFrame {
             source_id: [0x33; 16],
             pcm: vec![0.125, -0.25],
+            sample_rate: 48_000,
             channels: 1,
             distance: 32,
             source_state: 1,
@@ -954,6 +1006,34 @@ mod tests {
         assert!(debug.contains("[REDACTED]"));
         assert!(!debug.contains("0.125"));
         assert!(!debug.contains("-0.25"));
+    }
+
+    #[test]
+    fn router_uses_negotiated_format_and_keeps_old_format_on_failed_reconfigure() {
+        let mut router = VoiceAudioRouter::new();
+        let source_id = [0x33; 16];
+        router.register_source(source_info(source_id, false, [0x44; 16]), 0).unwrap();
+
+        let format = AudioFormat::new(24_000).unwrap();
+        router.set_audio_format(format).unwrap();
+        assert_eq!(router.audio_format(), format);
+
+        // A server rate that Opus does not support must not partially mutate streams.
+        let unsupported_opus_format = AudioFormat::new(44_100).unwrap();
+        assert!(router.set_audio_format(unsupported_opus_format).is_err());
+        assert_eq!(router.audio_format(), format);
+
+        let mut encoder = VoiceEncoder::new_with_format(1, format).unwrap();
+        let packet = encoder.encode_20ms(&vec![0; format.frame_samples()]).unwrap();
+        for sequence in 1..=3 {
+            router.push_datagram(&source_packet(source_id, sequence, packet.clone()), 100 + sequence).unwrap();
+        }
+
+        let Some(VoicePlayout::Frame(frame)) = router.next_playout(&source_id).unwrap() else {
+            panic!("expected decoded frame at negotiated sample rate");
+        };
+        assert_eq!(frame.sample_rate, 24_000);
+        assert_eq!(frame.pcm.len(), 480);
     }
 
     #[test]
@@ -973,6 +1053,66 @@ mod tests {
         assert_eq!(frame.source_id, source_id);
         assert_eq!(frame.channels, 1);
         assert_eq!(frame.pcm.len(), FRAME_SAMPLES);
+        assert!(!frame.packet_loss_concealment);
+    }
+
+    #[test]
+    fn source_info_reconfiguration_rebuilds_stereo_decoder_and_resets_jitter() {
+        let mut router = VoiceAudioRouter::new();
+        let source_id = [0x34; 16];
+        let player_id = [0x45; 16];
+        router.register_source(source_info(source_id, false, player_id), 0).unwrap();
+        for sequence in 1..=3 {
+            router.push_datagram(&source_packet(source_id, sequence, opus_frame()), sequence).unwrap();
+        }
+
+        router.register_source(source_info(source_id, true, player_id), 100).unwrap();
+        assert_eq!(router.next_playout(&source_id).unwrap(), None);
+
+        for sequence in 4..=6 {
+            router.push_datagram(
+                &source_packet(source_id, sequence, stereo_opus_frame()),
+                100 + sequence,
+            ).unwrap();
+        }
+        let Some(VoicePlayout::Frame(frame)) = router.next_playout(&source_id).unwrap() else {
+            panic!("expected reconfigured stereo frame");
+        };
+        assert_eq!(frame.channels, 2);
+        assert_eq!(frame.pcm.len(), FRAME_SAMPLES * 2);
+    }
+
+    #[test]
+    fn source_info_codec_change_rebuilds_decoder_and_clears_old_frames() {
+        let mut router = VoiceAudioRouter::new();
+        let source_id = [0x35; 16];
+        let player_id = [0x46; 16];
+
+        router.register_source(source_info(source_id, false, player_id), 0).unwrap();
+        for sequence in 1..=3 {
+            router.push_datagram(
+                &source_packet(source_id, sequence, opus_frame()),
+                sequence,
+            ).unwrap();
+        }
+
+        let mut raw_pcm_info = source_info(source_id, false, player_id);
+        raw_pcm_info.decoder_info = None;
+        router.register_source(raw_pcm_info, 100).unwrap();
+        assert_eq!(router.next_playout(&source_id).unwrap(), None);
+
+        for sequence in 4..=6 {
+            router.push_datagram(
+                &source_packet(source_id, sequence, vec![0x00, 0x40]),
+                100 + sequence,
+            ).unwrap();
+        }
+
+        let Some(VoicePlayout::Frame(frame)) = router.next_playout(&source_id).unwrap() else {
+            panic!("expected PCM frame after codec reconfiguration");
+        };
+        assert_eq!(frame.channels, 1);
+        assert_eq!(frame.pcm, vec![0.5]);
         assert!(!frame.packet_loss_concealment);
     }
 
@@ -1208,7 +1348,7 @@ mod tests {
         connection.extend_from_slice(&[0, 9]);
         connection.extend_from_slice(b"127.0.0.1");
         connection.extend_from_slice(&25565u32.to_be_bytes());
-        runtime.handle_control_payload(&connection, "26.3", "2.2.1", 0).unwrap();
+        runtime.handle_control_payload(&connection, "26.3", "2.2.2", 0).unwrap();
         runtime.mark_udp_socket_open().unwrap();
         runtime.handle_udp_event(UdpEvent::Connected, 1).unwrap();
         assert_eq!(runtime.session().state(), horizon_voice_session::VoiceSessionState::AwaitingConfig);

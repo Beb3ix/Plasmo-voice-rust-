@@ -28,11 +28,12 @@ Conclusion: a Native HMOD is a technically valid transport layer for receive-sid
 - Minecraft custom payloads carry the TCP control packets. The protocol packet registry assigns stable packet IDs; the client sends and receives typed packets over the existing Minecraft connection.
 - The UDP packet header is: 32-bit magic `0x4e9004e9`, 8-bit packet type, 16-byte connection secret UUID, and 64-bit timestamp, followed by the packet payload.
 - The server sends a connection packet containing the UDP secret, host and port. The client then opens UDP to that endpoint.
+- TCP packet ID 4 (`ConfigPlayerInfo`) updates the permission map independently of full packet ID 3 (`Config`). Its payload is a safe-int count followed by Java UTF permission names and boolean values. The native client must replace its stored permission map on this event.
 - The client creates an RSA-2048 key pair for the control-channel handshake. The server's config packet may contain encryption metadata; the client decrypts its key material with the RSA private key and initializes the named encryption algorithm.
 - Audio packets carry a sequence number, a length-prefixed encoded frame, and source/activation metadata. Client-to-server audio uses activation UUID, distance and stereo flag.
-- Plasmo Voice's documented audio frame is 20 ms at 48 kHz, 16-bit PCM (960 mono samples), encoded with Opus. The current documented encrypted audio path uses AES.
+- `CaptureInfo` supplies the audio sample rate. `VoiceInfo.getFrameSize()` computes samples per channel as `(sampleRate / 1000) * 20`; at the common 48 kHz setting this is 960 samples. A source with `decoderInfo = null` carries signed 16-bit little-endian PCM; a source with `decoderInfo.name = "opus"` is decoded with Opus using the negotiated sample rate, channel count and frame size. The current documented encrypted audio path uses AES.
 
-These details must be checked against the exact 2.2.1 source and packet serializers before implementation is considered interoperable.
+These details were checked against the supplied Plasmo Voice 2.2.2 Fabric client JAR for Minecraft 26.3. They establish the reference packet layout and client behavior, but live server interoperability is still unverified.
 
 ## Standalone handshake API
 
@@ -54,7 +55,7 @@ The new `horizon-voice-session` crate separates protocol negotiation from Horizo
 - `Configured` signals that the AES key and server voice parameters have been negotiated.
 - `ControlEvent` forwards player/source/activation/source-line metadata to the host's game model.
 
-The host reports socket creation with `mark_udp_socket_open`, then reports the first valid server Ping with `mark_udp_connected`; loss resets both with `mark_udp_disconnected`. The session reaches `Ready` only after ConfigPacket, an open socket and a completed Ping handshake. Audio helpers validate the datagram secret and encrypt/decrypt only the audio-frame payload. The host still owns socket polling, reconnect policy, microphone devices, 20 ms scheduling and spatial playback.
+The host reports socket creation with `mark_udp_socket_open`, then reports the first valid server Ping with `mark_udp_connected`; loss resets both with `mark_udp_disconnected`. The session reaches `Ready` only after ConfigPacket, an open socket and a completed Ping handshake. Audio helpers validate the datagram secret and encrypt/decrypt only the audio-frame payload. The host still owns socket polling, reconnect policy, microphone devices, 20 ms scheduling and spatial playback. Incremental `ConfigPlayerInfo` events are forwarded to the host separately from full `Configured` events.
 
 ## Current portable workspace runtime
 
@@ -62,7 +63,7 @@ The standalone workspace now contains additional crates beyond the Horizon refer
 
 - `horizon-voice-udp` — connected non-blocking UDP socket, initial address probe, Ping reply handling, explicit first-Ping readiness event, keep-alive health and encrypted PlayerAudio send/authenticated receive.
 - `horizon-voice-runtime` — a facade joining `VoiceSession` control events to a per-source audio router. It buffers a bounded number of audio packets while SourceInfo is pending, exposes one-shot/rate-limited SourceInfoRequest payloads, handles player/source-line cleanup and routes source-state changes.
-- The receive router creates an independent Opus decoder and jitter buffer for each source, supports raw little-endian PCM sources, uses bounded Opus PLC for missing packets, drains SourceAudioEnd markers, tracks self-source sequence/distance updates, handles player/source-line removal and requests stale source metadata.
+- The receive router creates an independent Opus decoder and jitter buffer for each source, supports raw little-endian PCM sources, applies the negotiated sample rate and upstream frame size, uses Opus PLC for missing mono frames (stereo and PCM gaps are silent), drains SourceAudioEnd markers, tracks self-source sequence/distance updates, handles player/source-line removal and requests stale source metadata.
 - Per-player mute and global deafen flush queued audio immediately; `VoiceTransmitGate` gates PCM encoding on voice-disable, microphone mute and push-to-talk state.
 - `VoiceCapturePipeline` accepts f32 microphone PCM from a host callback worker, resamples and assembles 20 ms Opus frames, sends encrypted PlayerAudio datagrams through the UDP transport and builds the TCP PlayerAudioEnd payload.
 
@@ -73,7 +74,7 @@ The portable pipeline does not open an iOS microphone or speaker itself. The hos
 1. **Protocol crate** — Rust packet serializers/deserializers, TCP packet IDs, UDP framing, UUID byte order, bounded lengths, sequence numbers and golden test vectors.
 2. **Control-channel adapter** — bridge Plasmo Voice's Minecraft custom payload channel to Horizon's existing connection lifecycle. Handle request-info, connection, config, player list/state, source info/lines, activations, and cleanup.
 3. **Crypto** — RSA-2048 handshake and the exact AES mode/padding/key handling negotiated by the server. No crypto substitutions; malformed packets and failed authentication must close the voice session.
-4. **Audio capture** — 48 kHz capture, resampling if required by the device, 20 ms frame assembly, Opus encoding, push-to-talk/voice activation, and explicit microphone permission handling on iOS.
+4. **Audio capture** — capture at the device rate, resample to the server-negotiated Opus rate, assemble negotiated 20 ms frames, encode with Opus, apply push-to-talk/voice activation, and handle microphone permissions explicitly on iOS.
 5. **UDP transport** — connected UDP socket, keepalive/timeouts, packet validation, encryption, bounded receive queue and clean shutdown.
 6. **Playback** — Opus decoding, jitter buffer, per-source playback, spatial attenuation/panning, source lifecycle and output-device integration with Horizon's mixer.
 7. **iOS integration** — configure AVAudioSession for PlayAndRecord/VoiceChat only after the player enables voice capture; verify the system microphone prompt, interruption handling, route changes and background/foreground transitions on a physical device.
@@ -81,7 +82,7 @@ The portable pipeline does not open an iOS microphone or speaker itself. The hos
 
 ## Compatibility and security requirements
 
-- First target is Plasmo Voice 2.2.1 with the 26.3 client/server protocol. Test against a real Paper server and the upstream Fabric client as the reference implementation.
+- First target is Plasmo Voice 2.2.2 with the Minecraft 26.3 client/server protocol. Test against a real Paper server and the upstream Fabric client as the reference implementation.
 - No TCP-only fallback: Plasmo Voice audio requires UDP.
 - Never log raw voice frames, encryption keys, private keys, or the connection secret.
 - Validate packet sizes and packet IDs before allocation/deserialization; cap queues and drop stale audio.
@@ -127,7 +128,7 @@ The portable pipeline does not open an iOS microphone or speaker itself. The hos
 - Added TCP control packet codecs for player lists and updates, disconnects, player/entity/static/direct source metadata, self-source metadata, source audio termination, activation registration/removal and dynamic source-line registration/membership changes.
 - Added deterministic Java-compatible UUID v3 derivation for activation and source-line names.
 - Added the pure-Rust `horizon-voice-audio` crate using `opus-rs`: 48 kHz mono/stereo 20 ms Opus encode/decode, packet-loss concealment and a bounded sequence-aware jitter buffer.
-- Added Plasmo Voice UDP ping packet encoding/decoding and an initial ping handshake. Ping packets remain unencrypted; only Opus frame bytes pass through AES-CBC, matching upstream 2.2.1.
+- Added Plasmo Voice UDP ping packet encoding/decoding and an initial ping handshake. Ping packets remain unencrypted; only Opus frame bytes pass through AES-CBC, matching upstream 2.2.2.
 - Added a dedicated UDP receive worker. It performs the ping handshake, decrypts UDP audio frames off the game/render thread and transfers bounded packets to the game loop.
 - Added an opt-in CPAL microphone capture path for platforms where CPAL exposes input devices. It converts supported input formats to f32, uses a bounded non-blocking callback queue, resamples to 48 kHz, assembles 20 ms Opus frames and sends encrypted PlayerAudio packets. Mono/stereo is adapted to the selected server activation; enable/disable sends PlayerState updates.
 - The game loop decodes one jitter-buffer playout slot per tick and sends PCM to Horizon's existing audio mixer. The mixer now queues, resamples, spatializes and plays remote voice sources alongside ordinary game audio.
@@ -147,7 +148,7 @@ This is the first UI slice, not the finished settings page. Push-to-talk, mute/d
 - The ConfigPacket parser reads capture codec parameters, optional encryption metadata, source lines and player allow-lists, activation modes and distance sets, permissions, and optional PlayerIconConfig. It accepts legacy packets that end after permissions (pre-2.1.7 servers). Java Modified UTF-8 is decoded, including NUL and surrogate pairs.
 - The Horizon snapshot's opt-in microphone transmit path is wired for CPAL-supported desktop input devices, but it has not been tested end-to-end against a real server. The portable workspace now provides a PCM-to-Opus encrypted sender, but does not open a microphone device. Push-to-talk, activation-key handling, mute/deafen controls and the full settings UI are not wired.
 - The iOS target CI check compiles `horizon-client` with the `audio` feature enabled. AVAudioSession setup is now wired before CPAL input creation, but microphone permission UX, actual input delivery, interruptions and route changes still require a physical iPhone test. The first CoreAudio input stream is expected to trigger Apple's permission prompt using the Info.plist purpose string.
-- End-to-end interoperability against a real Paper + Plasmo Voice 2.2.1 server has not yet been demonstrated. Passing unit tests and compilation are not a substitute for that test.
+- End-to-end interoperability against a real Paper + Plasmo Voice 2.2.2 server has not yet been demonstrated. Passing unit tests and compilation are not a substitute for that test.
 - WASM HMODs do not expose the native socket/audio APIs. Native HMODs do expose UDP, custom payloads and audio output in current Horizon upstream, but microphone capture is still denied there. The current full-duplex implementation is therefore integrated into the native Horizon client rather than shipped as a standalone HMOD.
 
 ## Latest progress
@@ -155,5 +156,6 @@ This is the first UI slice, not the finished settings page. Push-to-talk, mute/d
 - The protocol crate implements AES-128/192/256-CBC with Java-compatible PKCS5 padding for the **audio frame bytes only**. Each encrypted frame carries a fresh random 16-byte IV prefix; the UDP packet header and source/activation metadata remain in plaintext.
 - Added encrypted UDP transport methods and tests for the IV prefix, random IV uniqueness, all supported key sizes, invalid ciphertext/padding, and exact wire placement.
 - Added full ConfigPacket decoding and tests for source lines, activation settings, permission maps, PlayerIconConfig and legacy configs without the icon extension.
+- Added separate ConfigPlayerInfo (TCP packet ID 4) decoding, host forwarding and permission-map replacement in the Horizon snapshot.
 - The standalone workspace CI checks run `cargo test --workspace` and Clippy. The integration snapshot is not part of that workspace and is not compiled by those checks.
-- No physical iPhone build or Paper + Plasmo Voice 2.2.1 interoperability run has been completed.
+- No physical iPhone build or Paper + Plasmo Voice 2.2.2 interoperability run has been completed.

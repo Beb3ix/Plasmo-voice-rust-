@@ -597,7 +597,7 @@ mod tests {
 /// Plasmo Voice's Minecraft custom-payload control channel.
 pub const CONTROL_CHANNEL: &str = "plasmo:voice/v2";
 
-/// Packet IDs from Plasmo Voice 2.2.1's PacketTcpCodec registry.
+/// Packet IDs verified against Plasmo Voice 2.2.2's PacketTcpCodec registry.
 /// IDs are global across both directions; do not renumber by direction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -640,6 +640,10 @@ pub enum ControlPacket {
     },
     /// Server -> client. Requests the client's player info response.
     PlayerInfoRequest,
+    /// Incremental ConfigPlayerInfo update (TCP packet ID 4).
+    ConfigPlayerInfo {
+        permissions: std::collections::BTreeMap<String, bool>,
+    },
     /// Complete Plasmo Voice 2.2.x ConfigPacket, including all bounded collections.
     ConfigEnvelope {
         server_id: [u8; 16],
@@ -915,6 +919,19 @@ fn read_count(input: &mut &[u8], max: usize) -> Result<usize, DecodeError> {
     Ok(count as usize)
 }
 
+fn read_permissions(
+    input: &mut &[u8],
+) -> Result<std::collections::BTreeMap<String, bool>, DecodeError> {
+    let count = read_count(input, 127)?;
+    let mut permissions = std::collections::BTreeMap::new();
+    for _ in 0..count {
+        let permission = read_java_utf(input, 256)?;
+        let enabled = read_bool(input)?;
+        permissions.insert(permission, enabled);
+    }
+    Ok(permissions)
+}
+
 fn read_codec_info(input: &mut &[u8]) -> Result<CodecInfo, DecodeError> {
     let name = read_java_utf(input, 128)?;
     let count = read_count(input, 128)?;
@@ -1143,12 +1160,7 @@ fn read_config_envelope(input: &mut &[u8]) -> Result<ControlPacket, DecodeError>
         activations.push(read_activation(input)?);
     }
 
-    let permission_count = read_count(input, 127)?;
-    let mut permissions = std::collections::BTreeMap::new();
-    for _ in 0..permission_count {
-        let permission = read_java_utf(input, 256)?;
-        permissions.insert(permission, read_bool(input)?);
-    }
+    let permissions = read_permissions(input)?;
 
     // PlayerIconConfig was appended in Plasmo Voice 2.1.7. Servers on 2.1.6
     // legitimately end ConfigPacket immediately after permissions.
@@ -1232,6 +1244,13 @@ impl ControlPacket {
                 Ok(Self::PlayerInfoRequest)
             }
             3 => read_config_envelope(&mut rest),
+            4 => {
+                let permissions = read_permissions(&mut rest)?;
+                if !rest.is_empty() {
+                    return Err(DecodeError::TrailingBytes(rest.len()));
+                }
+                Ok(Self::ConfigPlayerInfo { permissions })
+            }
             7 => {
                 let count = read_count(&mut rest, i16::MAX as usize)?;
                 let mut players = Vec::with_capacity(count);
@@ -1354,7 +1373,7 @@ impl ControlPacket {
     }
 
     /// Encode the serverbound player-state packet. This is packet ID 11
-    /// in Plasmo Voice 2.2.1 and is sent after the client has received its config.
+    /// in Plasmo Voice 2.2.2 and is sent after the client has received its config.
     pub fn encode_player_state(voice_disabled: bool, microphone_muted: bool) -> Vec<u8> {
         vec![11, u8::from(voice_disabled), u8::from(microphone_muted)]
     }
@@ -1423,16 +1442,55 @@ mod control_tests {
     use super::*;
 
     #[test]
-    fn control_kind_ids_match_upstream_2_2_1_registry() {
+    fn control_kind_ids_match_upstream_2_2_2_registry() {
         assert_eq!(ControlKind::Connection as u8, 1);
         assert_eq!(ControlKind::PlayerInfoRequest as u8, 2);
         assert_eq!(ControlKind::Config as u8, 3);
+        assert_eq!(ControlKind::ConfigPlayerInfo as u8, 4);
         assert_eq!(ControlKind::LanguageRequest as u8, 5);
+        assert_eq!(ControlKind::Language as u8, 6);
+        assert_eq!(ControlKind::PlayerList as u8, 7);
+        assert_eq!(ControlKind::PlayerInfoUpdate as u8, 8);
+        assert_eq!(ControlKind::PlayerDisconnect as u8, 9);
         assert_eq!(ControlKind::PlayerInfo as u8, 10);
         assert_eq!(ControlKind::PlayerState as u8, 11);
+        assert_eq!(ControlKind::PlayerAudioEnd as u8, 12);
+        assert_eq!(ControlKind::PlayerActivationDistances as u8, 13);
         assert_eq!(ControlKind::DistanceVisualize as u8, 14);
+        assert_eq!(ControlKind::SourceInfoRequest as u8, 15);
         assert_eq!(ControlKind::SourceInfo as u8, 16);
+        assert_eq!(ControlKind::SelfSourceInfo as u8, 17);
+        assert_eq!(ControlKind::SourceAudioEnd as u8, 18);
+        assert_eq!(ControlKind::ActivationRegister as u8, 19);
+        assert_eq!(ControlKind::ActivationUnregister as u8, 20);
+        assert_eq!(ControlKind::SourceLineRegister as u8, 21);
+        assert_eq!(ControlKind::SourceLineUnregister as u8, 22);
+        assert_eq!(ControlKind::SourceLinePlayerAdd as u8, 23);
+        assert_eq!(ControlKind::SourceLinePlayerRemove as u8, 24);
+        assert_eq!(ControlKind::SourceLinePlayersList as u8, 25);
         assert_eq!(ControlKind::AnimatedActionBar as u8, 26);
+    }
+
+    #[test]
+    fn decodes_incremental_config_player_info_permissions() {
+        let mut bytes = vec![ControlKind::ConfigPlayerInfo as u8];
+        bytes.extend_from_slice(&2i32.to_be_bytes());
+        write_java_utf(&mut bytes, "voicechat.speak").unwrap();
+        bytes.push(1);
+        write_java_utf(&mut bytes, "voicechat.listen").unwrap();
+        bytes.push(0);
+
+        assert_eq!(
+            ControlPacket::decode_clientbound(&bytes).unwrap(),
+            ControlPacket::ConfigPlayerInfo {
+                permissions: [
+                    ("voicechat.listen".to_owned(), false),
+                    ("voicechat.speak".to_owned(), true),
+                ]
+                .into_iter()
+                .collect(),
+            }
+        );
     }
 
     #[test]
@@ -1740,7 +1798,7 @@ mod control_tests {
             vec![11, 0, 1]
         );
         let encoded =
-            ControlPacket::encode_player_info(false, false, "26.3", "2.2.1", &[1, 2]).unwrap();
+            ControlPacket::encode_player_info(false, false, "26.3", "2.2.2", &[1, 2]).unwrap();
         assert_eq!(encoded[0..3], [10, 0, 0]);
         assert_eq!(
             ControlPacket::decode_clientbound(&[99, 7, 8]).unwrap(),
@@ -1924,7 +1982,7 @@ impl fmt::Display for TransportError {
 }
 impl std::error::Error for TransportError {}
 
-/// Plasmo Voice 2.2.1's negotiated packet-encryption algorithm.
+/// Plasmo Voice 2.2.2's negotiated packet-encryption algorithm.
 pub const ENCRYPTION_AES_CBC_PKCS5: &str = "AES/CBC/PKCS5Padding";
 const AES_BLOCK_LEN: usize = 16;
 const MAX_ENCRYPTED_AUDIO_FRAME: usize = MAX_AUDIO_FRAME;

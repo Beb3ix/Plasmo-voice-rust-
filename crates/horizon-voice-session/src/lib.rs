@@ -355,11 +355,34 @@ mod tests {
     }
 
     #[test]
+    fn forwards_config_player_info_permission_updates_to_the_host() {
+        let mut session = VoiceSession::new();
+        session.begin();
+
+        // ConfigPlayerInfo: packet ID, safe-int permission count, UTF key, boolean.
+        let mut payload = vec![4];
+        payload.extend_from_slice(&1i32.to_be_bytes());
+        payload.extend_from_slice(&[0, 5]);
+        payload.extend_from_slice(b"voice");
+        payload.push(1);
+
+        let actions = session
+            .handle_control_payload(&payload, "26.3", "2.2.2")
+            .unwrap();
+        assert_eq!(
+            actions,
+            vec![SessionAction::ControlEvent(ControlPacket::ConfigPlayerInfo {
+                permissions: [("voice".to_owned(), true)].into_iter().collect(),
+            })]
+        );
+    }
+
+    #[test]
     fn enforces_session_and_udp_endpoint_lifecycle() {
         let mut session = VoiceSession::new();
         assert_eq!(session.state(), VoiceSessionState::Disconnected);
         assert!(matches!(
-            session.handle_control_payload(&[2], "26.3", "2.2.1"),
+            session.handle_control_payload(&[2], "26.3", "2.2.2"),
             Err(SessionError::NotConnected)
         ));
 
