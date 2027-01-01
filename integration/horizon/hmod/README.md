@@ -55,3 +55,17 @@ The output is `target/horizon-mod/plasmo_voice.hmod`. Install it only in a dispo
 3. Implement microphone capture through a supported SDK/host backend, then complete transmit encoding, uplink and push-to-talk gating.
 4. Build and validate the HMOD on the exact Horizon iOS and Voxel engine revisions, including audio-session interruption handling, background/foreground behavior and a signed IPA pipeline.
 5. Keep the exact engine, Horizon Mod API and Mixins revisions recorded for each supported launcher build; do not infer Voxel compatibility from the CI SDK pin.
+
+
+## Runtime diagnostics
+
+The HMOD writes one-time lifecycle markers through Horizon's shared `log` facade into the game's normal log:
+
+- `PVHMOD_DIAG LOAD` — the native mod's `register` hook ran.
+- `PVHMOD_DIAG HUD_HOOK` — the HUD render hook ran; includes `playing` and `gui_hidden`.
+- `PVHMOD_DIAG CLIENT_TICK_HOOK` — the client tick hook ran and whether a server connection was present.
+- `PVHMOD_DIAG CLIENT_PACKET_HOOK` — the client packet hook ran.
+- `PVHMOD_DIAG PLASMO_CHANNEL_SEEN` — a `plasmo:voice/v2` play payload was observed.
+- `PVHMOD_DIAG SCREEN_RENDER_HOOK` — the screen render hook ran.
+
+Search the game's `logs/latest.log` for `PVHMOD_DIAG` after launching the game, entering a world/server and waiting several seconds. These markers are emitted once per game process to avoid flooding the log. If none appear, the HMOD was not loaded or the host's log facade is not forwarding mod records; if LOAD appears but HUD_HOOK does not, investigate hook registration/dispatch. Do not include voice secrets, server addresses or player identifiers in diagnostics.
