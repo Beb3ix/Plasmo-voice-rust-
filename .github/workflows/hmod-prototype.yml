@@ -83,6 +83,22 @@ jobs:
           for crate in horizon-voice-audio horizon-voice-protocol horizon-voice-session horizon-voice-runtime; do
             cp -a "../../../../crates/$crate" "target/horizon-mod/crates/$crate"
           done
+          cat > target/horizon-mod/Cargo.toml <<'EOF'
+          [workspace]
+          members = ["crates/horizon-voice-audio", "crates/horizon-voice-protocol", "crates/horizon-voice-session", "crates/horizon-voice-runtime"]
+          resolver = "2"
+
+          [workspace.package]
+          edition = "2024"
+          license = "MIT"
+          rust-version = "1.85"
+
+          [workspace.lints.clippy]
+          too_many_arguments = "allow"
+          type_complexity = "allow"
+          needless_range_loop = "allow"
+          large_enum_variant = "allow"
+          EOF
         working-directory: ${{ github.workspace }}/integration/horizon/hmod/plasmo_voice
 
       - name: Build HMOD package
