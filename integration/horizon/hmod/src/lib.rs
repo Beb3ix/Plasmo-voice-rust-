@@ -18,6 +18,7 @@ use mod_api::{
     ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent, ScreenRenderPostEvent,
     ServerboundPlayPacket, SoundSource, StreamPlacement, StreamSpec, Text, UdpDatagramSocket,
 };
+use horizon_voice_protocol::{VoiceSourceExtra, VoiceSourceInfo};
 use std::net::SocketAddr;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -76,6 +77,67 @@ fn resolved_voice_host(announced_host: &str, fallback: Option<&str>) -> Option<S
     }
 }
 
+fn source_world_position(
+    host: &dyn ClientHost,
+    source: &VoiceSourceInfo,
+) -> Option<[f64; 3]> {
+    match &source.extra {
+        VoiceSourceExtra::Static { position, .. } => Some(*position),
+        VoiceSourceExtra::Entity { entity_id } => {
+            let id = u32::try_from(*entity_id).ok()?;
+            let entity = host.entity(id)?;
+            host.entity_position(entity)
+        }
+        VoiceSourceExtra::Player(player) => {
+            let info = host.client_session().client_player_infos()?
+                .into_iter()
+                .find(|entry| entry.player.uuid == u128::from_be_bytes(player.uuid))?;
+            let entity = host.entity(info.player.uuid as u32)?;
+            host.entity_position(entity)
+        }
+        VoiceSourceExtra::Direct {
+            relative_position: Some(relative),
+            camera_relative: true,
+            ..
+        } => {
+            let camera = host.camera()?;
+            Some([
+                camera.position[0] + relative[0],
+                camera.position[1] + relative[1],
+                camera.position[2] + relative[2],
+            ])
+        }
+        VoiceSourceExtra::Direct {
+            relative_position: Some(relative),
+            camera_relative: false,
+            ..
+        } => Some(*relative),
+        VoiceSourceExtra::Direct { relative_position: None, .. } => None,
+    }
+}
+
+fn spatial_placement(
+    host: &dyn ClientHost,
+    source: &VoiceSourceInfo,
+    activation_distance: f32,
+) -> Option<[f64; 3]> {
+    let position = source_world_position(host, source)?;
+    if !position.iter().all(|coordinate| coordinate.is_finite()) {
+        return None;
+    }
+    let camera = host.camera()?;
+    if !camera.position.iter().all(|coordinate| coordinate.is_finite()) {
+        return None;
+    }
+    let distance_squared = position.iter().zip(camera.position.iter())
+        .map(|(source, listener)| (source - listener).powi(2))
+        .sum::<f64>();
+    if !distance_squared.is_finite() || distance_squared.sqrt() > activation_distance as f64 {
+        return None;
+    }
+    Some(position)
+}
+
 struct VoicePanel {
     size: [f32; 2],
     widgets: Widgets,
@@ -107,6 +169,7 @@ impl VoicePanel {
 struct ActiveAudioStream {
     channels: u8,
     sample_rate: u32,
+    placement: Option<[f64; 3]>,
     stream: Arc<dyn mod_api::AudioStreamSource>,
 }
 
@@ -519,6 +582,9 @@ impl PlasmoVoiceMod {
                         }
                         let channels = frame.channels.max(1);
                         let sample_rate = frame.sample_rate;
+                        let source_info = voice.audio.source_info(&source_id);
+                        let placement = source_info.as_ref()
+                            .and_then(|source| spatial_placement(host, source, 48.0));
                         let replace_stream = voice.streams.get(&source_id).is_some_and(|stream| {
                             stream.channels != channels || stream.sample_rate != sample_rate
                         });
@@ -531,17 +597,23 @@ impl PlasmoVoiceMod {
                         if !voice.streams.contains_key(&source_id)
                             && !voice.stream_errors.contains(&source_id)
                         {
-                            let spec = StreamSpec::new(
+                            let mut spec = StreamSpec::new(
                                 sample_rate,
                                 channels as u16,
                                 SoundSource::Voice,
                             )
                             .with_prebuffer_ms(60);
+                            if let Some(position) = placement {
+                                spec = spec.with_placement(StreamPlacement::At {
+                                    position,
+                                    range: 48.0,
+                                });
+                            }
                             match host.open_audio_stream(&spec) {
                                 Ok(stream) => {
                                     voice.streams.insert(
                                         source_id,
-                                        ActiveAudioStream { channels, sample_rate, stream },
+                                        ActiveAudioStream { channels, sample_rate, placement, stream },
                                     );
                                 }
                                 Err(error) => {
@@ -551,7 +623,16 @@ impl PlasmoVoiceMod {
                             }
                         }
 
-                        if let Some(stream) = voice.streams.get(&source_id) {
+                        if let Some(stream) = voice.streams.get_mut(&source_id) {
+                            if stream.placement != placement {
+                                let next_placement = match placement {
+                                    Some(position) => StreamPlacement::At { position, range: 48.0 },
+                                    None => StreamPlacement::Flat,
+                                };
+                                if stream.stream.set_placement(next_placement) {
+                                    stream.placement = placement;
+                                }
+                            }
                             let samples = pcm_f32_to_i16(&frame.pcm);
                             let frames_accepted = stream.stream.push(&samples);
                             if frames_accepted == 0 && !samples.is_empty() {
