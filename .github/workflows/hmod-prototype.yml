@@ -80,12 +80,12 @@ jobs:
         shell: bash
         run: |
           mkdir -p target/horizon-mod/crates
-          for crate in horizon-voice-audio horizon-voice-protocol horizon-voice-session horizon-voice-runtime; do
+          for crate in horizon-voice-audio horizon-voice-protocol horizon-voice-session horizon-voice-udp horizon-voice-runtime; do
             cp -a "../../../../crates/$crate" "target/horizon-mod/crates/$crate"
           done
           cat > target/horizon-mod/Cargo.toml <<'EOF'
           [workspace]
-          members = ["crates/horizon-voice-audio", "crates/horizon-voice-protocol", "crates/horizon-voice-session", "crates/horizon-voice-runtime"]
+          members = ["crates/horizon-voice-audio", "crates/horizon-voice-protocol", "crates/horizon-voice-session", "crates/horizon-voice-udp", "crates/horizon-voice-runtime"]
           resolver = "2"
 
           [workspace.package]
