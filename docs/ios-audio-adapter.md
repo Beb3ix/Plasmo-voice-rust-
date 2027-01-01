@@ -1,41 +1,52 @@
 # iOS voice audio adapter
 
 The workspace crate `horizon-voice-ios` exposes `horizon_voice_ios::audio::VoiceAudio`
-and `horizon_voice_ios::bridge`. Both modules are compiled only for `target_os = "ios"`;
-the adapter uses CPAL's Apple CoreAudio backend. No desktop
-audio backend is part of the iOS product dependency graph.
+and `horizon_voice_ios::bridge`. The CoreAudio device layer is compiled only for
+`target_os = "ios"`; its bounded SPSC ring is host-testable on non-iOS systems.
+
+## Current implementation
+
+- Opens the current default iOS input and output devices through CPAL/CoreAudio.
+- Accepts the same common sample formats used by Earshot's CPAL adapter:
+  `F32`, `I16`, `U16` and `I32`.
+- Converts samples directly inside bounded ring operations; the real-time callbacks
+  do not allocate temporary PCM buffers or acquire a mutex.
+- Uses one producer/consumer pair per direction. Producer overflow drops incoming
+  samples; output underruns are filled with the sample format's silence value.
+- Caps each queue near 250 ms (the ring rounds its capacity to a power of two).
+- Playback clear is requested atomically by the runtime and applied by the output
+  callback, preserving single-consumer ownership.
+- Exposes native sample rate and channel count to the bridge. The bridge converts
+  decoded PCM to the output route's rate and mono/stereo layout.
 
 ## Startup order
 
-1. On the UIKit main thread, call `horizon_ios::prepare_voice_audio_session()`.
-2. Handle any returned error and let iOS present the microphone permission prompt when the
-   input stream is first opened. The app must provide `NSMicrophoneUsageDescription`.
-3. Open `VoiceAudio::open()` from the voice runtime's lifecycle thread.
-4. Read microphone samples with `read_capture(max_samples)`; the returned PCM is interleaved
-   f32 at `input_format()`'s native sample rate and channel count.
-5. Feed the samples through the existing capture resampler/Opus encoder and Plasmo transmit
-   pipeline.
-6. Queue interleaved f32 speaker PCM using `queue_playback()`. Its native rate and channel
-   count are reported by `output_format()`.
-7. On mute/deafen/disconnect, clear queued playback as appropriate and drop `VoiceAudio`
-   to stop both streams.
+1. On the UIKit main thread, the launcher configures and activates its shared
+   `AVAudioSession` using the supported host API. It must not compete with the
+   launcher's own audio-session policy.
+2. The app bundle supplies `NSMicrophoneUsageDescription` and requests microphone
+   permission through the launcher's iOS permission flow.
+3. Open `VoiceAudio::open()` from the voice lifecycle/worker thread.
+4. Call `read_capture(max_samples)` on the voice worker, then pass the native-rate
+   interleaved f32 samples to `create_capture_pipeline` and `capture_and_send`.
+5. Feed decoded Plasmo frames through `queue_decoded_frame`; the bridge resamples
+   and maps mono/stereo channels before queueing playback.
+6. On mute, deafen, disconnect or teardown, call `clear_playback()` when needed
+   and drop `VoiceAudio` to stop both CPAL streams.
 
-## Current limitations
+## Remaining iOS work
 
-- The first adapter supports the iOS default input/output routes and f32 streams. It returns a
-  clear error for another sample format rather than silently misinterpreting PCM.
-- Device changes, interruptions, route changes, Bluetooth transitions and audio-session
-  reactivation still need lifecycle handling.
-- The callback queues are bounded but currently mutex-backed; replace them with a lock-free
-  ring buffer before treating this as latency-hardened production audio.
-- This adapter is not yet connected to the Plasmo runtime/HMOD event loop and has not been
-  compiled against the exact Voxel iOS SDK or tested on a physical iPhone.
+- Explicit device selection and fallback/retry behavior after a route becomes
+  unavailable.
+- AVAudioSession interruption, route-change, Bluetooth, background/foreground and
+  reactivation handling, coordinated with the launcher rather than configured
+  independently by this crate.
+- A lifecycle manager that restarts the CPAL streams after route changes and rebuilds
+  the resampler/capture pipeline using the new device format.
+- Physical iPhone tests for speaker, receiver, wired headset and Bluetooth routes.
+- Full Voxel integration against its exact embedded Horizon SDK and a live Paper +
+  Plasmo Voice 2.2.x server.
 
-The bridge now feeds captured PCM into the existing `VoiceCapturePipeline` and
-`VoiceTransmitGate`, then sends encrypted frames through the existing UDP transport. It also
-converts decoded PCM to the iOS output route's sample rate/channel layout before queueing.
-
-This is still a host-facing bridge, not a complete in-game integration: the HMOD event loop
-must own `VoiceAudio`, construct the capture pipeline after Plasmo negotiation, call
-`capture_and_send` on its worker, and forward decoded source frames through
-`queue_decoded_frame`. No end-to-end iPhone test has been performed.
+The ring buffer's unit tests are not proof of CoreAudio behavior. Likewise,
+`cargo check --target aarch64-apple-ios` is not proof that Voxel's HMOD sandbox
+can access microphone capture, networking or the in-game UI.

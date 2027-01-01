@@ -5,7 +5,7 @@ Native Rust voice client for iOS, implementing the **Plasmo Voice 2.2.x** protoc
 **Project team:** TAD (The Axioma Dev)  
 **Developers:** Beb3ix and Devyko
 
-This repository targets **iOS only**. The supported integration targets are Voxel for iOS and Horizon for iOS; desktop/Windows/macOS/Linux clients are explicitly out of scope. The protocol/runtime crates remain portable Rust so they can be tested on development machines, but product features, audio I/O, permissions, lifecycle and touch UI are implemented and validated for iOS.
+This repository targets **iOS only**. The supported integration targets are Voxel for iOS and Horizon for iOS; desktop/Windows/macOS/Linux clients are explicitly out of scope. The protocol/runtime crates remain portable Rust so they can be tested on development machines. iOS-specific audio I/O, permissions, lifecycle and touch UI are still being integrated and require validation on physical devices.
 
 ## Current status
 
@@ -23,7 +23,7 @@ This repository targets **iOS only**. The supported integration targets are Voxe
 - [x] Per-source/per-player mute and global deafen state with immediate queue flushing
 - [x] Portable microphone transmit gate for voice-disable, mute and push-to-talk state
 - [ ] iOS host adapters for Voxel and Horizon iOS
-- [ ] Physical microphone capture and speaker playback on iOS
+- [x] iOS-only CoreAudio adapter with lock-free SPSC queues and F32/I16/U16/I32 conversion (device validation pending)
 - [ ] Complete native Voice UI in Horizon iOS and Voxel iOS (in-game HUD button + touch panel)
 - [ ] End-to-end interoperability test against an unmodified Paper + Plasmo Voice server
 - [x] Horizon-native diagnostic HMOD HUD prototype and CI artifact packaging
@@ -40,7 +40,7 @@ This repository targets **iOS only**. The supported integration targets are Voxe
 - `crates/horizon-voice-udp` — non-blocking connected UDP socket, ping handshake/keep-alive, encrypted PlayerAudio send path and authenticated/decrypted receive path.
 - `crates/horizon-voice-runtime` — unified session facade, per-source Opus/PCM receive router, source metadata lifecycle, per-player mute/global deafen, bounded pre-metadata buffering and PCM-to-Opus transmit pipeline.
 - `crates/plasmo-voice-sdk` — launcher-independent public facade, shared settings model, Voice UI state/actions and audio-device descriptors.
-- `crates/horizon-voice-ios` — iOS-only CoreAudio microphone/speaker adapter and bridge to the portable Opus/UDP capture pipeline.
+- `crates/horizon-voice-ios` — iOS-only CoreAudio adapter, lock-free SPSC PCM transport and bridge to the portable Opus/UDP capture pipeline.
 - `docs/host-integration.md` — low-level host adapter contract for control packets, UDP polling, source metadata, playout and microphone PCM.
 - `docs/ios-audio-adapter.md` — iOS CoreAudio capture/playback adapter, startup order and current limitations.
 - `docs/launcher-integration.md` — iOS-only integration architecture for Voxel and Horizon iOS.
@@ -73,6 +73,6 @@ This project is developed by **TAD (The Axioma Dev)**:
 - **Beb3ix** — developer
 - **Devyko** — developer
 
-## License and third-party notices
+## Copyright, provenance and third-party notices
 
-The original project code is licensed under MIT; see [LICENSE](LICENSE). Some incorporated components retain their own license terms. Their copyright and license notices are preserved in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+TAD Voice project attribution and downstream handoff requirements are described in [COPYRIGHT.md](COPYRIGHT.md). The source manifest/signature procedure is documented in [docs/ownership-and-provenance.md](docs/ownership-and-provenance.md). The project code is licensed under MIT; see [LICENSE](LICENSE). Earshot and opus-rs notices are preserved in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [licenses/](licenses/).
