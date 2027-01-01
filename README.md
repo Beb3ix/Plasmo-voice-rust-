@@ -40,6 +40,7 @@ This repository targets **iOS only**. The supported integration targets are Voxe
 - `crates/horizon-voice-udp` — non-blocking connected UDP socket, ping handshake/keep-alive, encrypted PlayerAudio send path and authenticated/decrypted receive path.
 - `crates/horizon-voice-runtime` — unified session facade, per-source Opus/PCM receive router, source metadata lifecycle, per-player mute/global deafen, bounded pre-metadata buffering and PCM-to-Opus transmit pipeline.
 - `crates/plasmo-voice-sdk` — launcher-independent public facade, shared settings model, Voice UI state/actions and audio-device descriptors.
+- `crates/horizon-voice-ios` — iOS-only CoreAudio microphone/speaker adapter and bridge to the portable Opus/UDP capture pipeline.
 - `docs/host-integration.md` — low-level host adapter contract for control packets, UDP polling, source metadata, playout and microphone PCM.
 - `docs/ios-audio-adapter.md` — iOS CoreAudio capture/playback adapter, startup order and current limitations.
 - `docs/launcher-integration.md` — iOS-only integration architecture for Voxel and Horizon iOS.

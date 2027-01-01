@@ -1,7 +1,8 @@
 # iOS voice audio adapter
 
-The iOS integration crate exposes `horizon_ios::voice_audio::VoiceAudio`. It is intentionally
-compiled only for `target_os = "ios"` and uses CPAL's Apple CoreAudio backend. No desktop
+The workspace crate `horizon-voice-ios` exposes `horizon_voice_ios::audio::VoiceAudio`
+and `horizon_voice_ios::bridge`. Both modules are compiled only for `target_os = "ios"`;
+the adapter uses CPAL's Apple CoreAudio backend. No desktop
 audio backend is part of the iOS product dependency graph.
 
 ## Startup order
@@ -30,5 +31,11 @@ audio backend is part of the iOS product dependency graph.
 - This adapter is not yet connected to the Plasmo runtime/HMOD event loop and has not been
   compiled against the exact Voxel iOS SDK or tested on a physical iPhone.
 
-The adapter is an initial native I/O layer, not a claim of complete microphone transmission or
-end-to-end voice chat.
+The bridge now feeds captured PCM into the existing `VoiceCapturePipeline` and
+`VoiceTransmitGate`, then sends encrypted frames through the existing UDP transport. It also
+converts decoded PCM to the iOS output route's sample rate/channel layout before queueing.
+
+This is still a host-facing bridge, not a complete in-game integration: the HMOD event loop
+must own `VoiceAudio`, construct the capture pipeline after Plasmo negotiation, call
+`capture_and_send` on its worker, and forward decoded source frames through
+`queue_decoded_frame`. No end-to-end iPhone test has been performed.
