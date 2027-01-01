@@ -128,6 +128,14 @@ fn source_world_position(
     }
 }
 
+fn source_owned_by(source: &VoiceSourceInfo, player_id: &[u8; 16]) -> bool {
+    match &source.extra {
+        VoiceSourceExtra::Player(player) => &player.uuid == player_id,
+        VoiceSourceExtra::Direct { sender: Some(profile), .. } => &profile.uuid == player_id,
+        _ => false,
+    }
+}
+
 fn spatial_placement(
     host: &dyn ClientHost,
     source: &VoiceSourceInfo,
@@ -288,6 +296,7 @@ impl PlasmoVoiceMod {
                 for (_, stream) in voice.streams.drain() {
                     stream.stream.stop();
                 }
+                voice.stream_errors.clear();
             }
         }
     }
@@ -393,16 +402,7 @@ impl PlasmoVoiceMod {
             ControlPacket::PlayerDisconnect(player_id) => {
                 voice.streams.keys().filter_map(|source_id| {
                     let info = voice.audio.source_info(source_id)?;
-                    let belongs_to_player = match info.extra {
-                        VoiceSourceExtra::Player(ref source_player) => {
-                            source_player.uuid == *player_id
-                        }
-                        VoiceSourceExtra::Direct { sender: Some(ref profile), .. } => {
-                            profile.uuid == *player_id
-                        }
-                        _ => false,
-                    };
-                    belongs_to_player.then_some(*source_id)
+                    source_owned_by(&info, player_id).then_some(*source_id)
                 }).collect::<Vec<_>>()
             }
             ControlPacket::SourceLineUnregister(line_id) => {
@@ -414,16 +414,8 @@ impl PlasmoVoiceMod {
             ControlPacket::SourceLinePlayerRemove { line_id, player_id } => {
                 voice.streams.keys().filter_map(|source_id| {
                     let info = voice.audio.source_info(source_id)?;
-                    let belongs_to_player = match info.extra {
-                        VoiceSourceExtra::Player(ref source_player) => {
-                            source_player.uuid == *player_id
-                        }
-                        VoiceSourceExtra::Direct { sender: Some(ref profile), .. } => {
-                            profile.uuid == *player_id
-                        }
-                        _ => false,
-                    };
-                    (info.line_id == *line_id && belongs_to_player).then_some(*source_id)
+                    (info.line_id == *line_id && source_owned_by(&info, player_id))
+                        .then_some(*source_id)
                 }).collect::<Vec<_>>()
             }
             _ => Vec::new(),
