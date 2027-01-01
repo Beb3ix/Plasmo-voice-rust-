@@ -9,7 +9,8 @@ This repository provides a launcher-independent Rust client SDK for the original
 - [x] UDP packet framing and protocol primitives
 - [x] AES-128/192/256-CBC packet encryption/decryption primitives
 - [x] RSA-2048 PlayerInfo key exchange and ConfigPacket AES-key negotiation
-- [x] Opus frame encoding/decoding and bounded jitter buffering
+- [x] Opus frame encoding/decoding and bounded, time-aware jitter buffering
+- [x] Portable mono spatializer with distance attenuation and equal-power stereo panning
 - [x] Protocol and audio unit tests
 - [x] Control-channel lifecycle, RSA handshake and UDP session state machine
 - [x] Connected non-blocking UDP socket with Plasmo ping probe/reply and 7 s / 30 s keep-alive thresholds
