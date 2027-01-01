@@ -996,6 +996,7 @@ mod tests {
         let frame = DecodedVoiceFrame {
             source_id: [0x33; 16],
             pcm: vec![0.125, -0.25],
+            sample_rate: 48_000,
             channels: 1,
             distance: 32,
             source_state: 1,
