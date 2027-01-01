@@ -391,8 +391,7 @@ impl PlasmoVoiceMod {
         // player disconnect or a source-line removal.
         let removed_sources = match &packet {
             ControlPacket::PlayerDisconnect(player_id) => {
-                let player = u128::from_be_bytes(*player_id);
-                voice.streams.iter().filter_map(|(source_id, stream)| {
+                voice.streams.keys().filter_map(|source_id| {
                     let info = voice.audio.source_info(source_id)?;
                     let belongs_to_player = match info.extra {
                         VoiceSourceExtra::Player(ref source_player) => {
@@ -406,11 +405,25 @@ impl PlasmoVoiceMod {
                     belongs_to_player.then_some(*source_id)
                 }).collect::<Vec<_>>()
             }
-            ControlPacket::SourceLineUnregister(line_id)
-            | ControlPacket::SourceLinePlayerRemove { line_id, player_id: _ } => {
-                voice.streams.iter().filter_map(|(source_id, _)| {
+            ControlPacket::SourceLineUnregister(line_id) => {
+                voice.streams.keys().filter_map(|source_id| {
                     let info = voice.audio.source_info(source_id)?;
                     (info.line_id == *line_id).then_some(*source_id)
+                }).collect::<Vec<_>>()
+            }
+            ControlPacket::SourceLinePlayerRemove { line_id, player_id } => {
+                voice.streams.keys().filter_map(|source_id| {
+                    let info = voice.audio.source_info(source_id)?;
+                    let belongs_to_player = match info.extra {
+                        VoiceSourceExtra::Player(ref source_player) => {
+                            source_player.uuid == *player_id
+                        }
+                        VoiceSourceExtra::Direct { sender: Some(ref profile), .. } => {
+                            profile.uuid == *player_id
+                        }
+                        _ => false,
+                    };
+                    (info.line_id == *line_id && belongs_to_player).then_some(*source_id)
                 }).collect::<Vec<_>>()
             }
             _ => Vec::new(),
