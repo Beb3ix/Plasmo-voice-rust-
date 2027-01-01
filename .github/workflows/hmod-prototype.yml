@@ -5,6 +5,11 @@ on:
   push:
     paths:
       - 'integration/horizon/hmod/**'
+      - 'crates/horizon-voice-audio/**'
+      - 'crates/horizon-voice-protocol/**'
+      - 'crates/horizon-voice-runtime/**'
+      - 'crates/horizon-voice-session/**'
+      - 'crates/horizon-voice-udp/**'
       - '.github/workflows/hmod-prototype.yml'
 
 permissions:
