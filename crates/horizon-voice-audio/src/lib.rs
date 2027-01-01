@@ -1,8 +1,8 @@
 //! Opus framing and bounded playout buffering for native voice sessions.
 //!
-//! The wire codec is 48 kHz Opus in 20 ms frames. This crate deliberately
-//! does not own microphone or speaker devices; the platform audio layer feeds
-//! PCM into VoiceEncoder and consumes decoded PCM from VoiceDecoder.
+//! The default wire codec is 48 kHz Opus in 20 ms frames. The negotiated
+//! server format can select another supported rate; this crate deliberately
+//! does not own microphone or speaker devices.
 
 use std::collections::BTreeMap;
 
@@ -19,6 +19,33 @@ pub const MAX_FRAME_BYTES: usize = 2048;
 /// The channel counts supported by the native voice path.
 pub const MIN_CHANNELS: u8 = 1;
 pub const MAX_CHANNELS: u8 = 2;
+
+/// Audio parameters negotiated through Plasmo Voice's CaptureInfo/VoiceInfo.
+/// Upstream computes frame size as `(sample_rate / 1000) * 20`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AudioFormat {
+    pub sample_rate: u32,
+    pub frame_samples: usize,
+}
+
+impl AudioFormat {
+    pub fn new(sample_rate: u32) -> Result<Self, AudioError> {
+        if !(8_000..=192_000).contains(&sample_rate) {
+            return Err(AudioError::InvalidSampleRate(sample_rate));
+        }
+        let frame_samples = (sample_rate / 1_000 * FRAME_DURATION_MS) as usize;
+        if frame_samples == 0 {
+            return Err(AudioError::InvalidSampleRate(sample_rate));
+        }
+        Ok(Self { sample_rate, frame_samples })
+    }
+}
+
+impl Default for AudioFormat {
+    fn default() -> Self {
+        Self { sample_rate: SAMPLE_RATE, frame_samples: FRAME_SAMPLES }
+    }
+}
 
 /// Errors from frame validation or the Opus codec.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,33 +96,45 @@ fn validate_channels(channels: u8) -> Result<usize, AudioError> {
     Ok(usize::from(channels))
 }
 
-/// Stateful 48 kHz Opus VOIP encoder. Pass exactly 960 samples per channel
-/// for every call; mono input has 960 samples and stereo has 1,920 interleaved
-/// samples.
+/// Stateful Opus VOIP encoder using the negotiated server sample rate.
 pub struct VoiceEncoder {
     encoder: OpusEncoder,
     channels: usize,
+    sample_rate: u32,
+    frame_samples: usize,
 }
 
 impl VoiceEncoder {
     pub fn new(channels: u8) -> Result<Self, AudioError> {
+        Self::new_with_format(channels, AudioFormat::default())
+    }
+
+    pub fn new_with_format(channels: u8, format: AudioFormat) -> Result<Self, AudioError> {
         let channels = validate_channels(channels)?;
-        let mut encoder = OpusEncoder::new(SAMPLE_RATE as i32, channels, Application::Voip)
+        if !matches!(format.sample_rate, 8_000 | 12_000 | 16_000 | 24_000 | 48_000) {
+            return Err(AudioError::InvalidSampleRate(format.sample_rate));
+        }
+        let mut encoder = OpusEncoder::new(format.sample_rate as i32, channels, Application::Voip)
             .map_err(|error| AudioError::Codec(error.to_owned()))?;
         // opus-rs mirrors libopus control values as public fields.
         // A moderate VOIP bitrate; the negotiated codec profile can refine it later.
         encoder.bitrate_bps = if channels == 1 { 32_000 } else { 64_000 };
         encoder.complexity = 5;
-        Ok(Self { encoder, channels })
+        Ok(Self {
+            encoder,
+            channels,
+            sample_rate: format.sample_rate,
+            frame_samples: format.frame_samples,
+        })
     }
 
-    pub fn channels(&self) -> u8 {
-        self.channels as u8
-    }
+    pub fn channels(&self) -> u8 { self.channels as u8 }
+    pub fn sample_rate(&self) -> u32 { self.sample_rate }
+    pub fn frame_samples(&self) -> usize { self.frame_samples }
 
     /// Encode one interleaved signed-16-bit PCM frame into an owned Opus packet.
     pub fn encode_20ms(&mut self, pcm: &[i16]) -> Result<Vec<u8>, AudioError> {
-        let expected = FRAME_SAMPLES * self.channels;
+        let expected = self.frame_samples * self.channels;
         if pcm.len() != expected {
             return Err(AudioError::InvalidPcmLength {
                 expected,
@@ -105,7 +144,7 @@ impl VoiceEncoder {
         let mut packet = vec![0u8; MAX_FRAME_BYTES];
         let written = self
             .encoder
-            .encode_i16(pcm, FRAME_SAMPLES, &mut packet)
+            .encode_i16(pcm, self.frame_samples, &mut packet)
             .map_err(|error| AudioError::Codec(error.to_owned()))?;
         if written == 0 || written > MAX_FRAME_BYTES {
             return Err(AudioError::EncodedFrameTooLarge(written));
@@ -115,35 +154,44 @@ impl VoiceEncoder {
     }
 }
 
-/// Stateful Opus VOIP decoder. Its output is interleaved normalized f32 PCM.
+/// Stateful Opus decoder. Its output is interleaved normalized f32 PCM.
 pub struct VoiceDecoder {
     decoder: OpusDecoder,
     channels: usize,
+    sample_rate: u32,
+    frame_samples: usize,
 }
 
 impl VoiceDecoder {
     pub fn new(channels: u8) -> Result<Self, AudioError> {
-        let channels = validate_channels(channels)?;
-        let decoder = OpusDecoder::new(SAMPLE_RATE as i32, channels)
-            .map_err(|error| AudioError::Codec(error.to_owned()))?;
-        Ok(Self { decoder, channels })
+        Self::new_with_format(channels, AudioFormat::default())
     }
 
-    pub fn channels(&self) -> u8 {
-        self.channels as u8
+    pub fn new_with_format(channels: u8, format: AudioFormat) -> Result<Self, AudioError> {
+        let channels = validate_channels(channels)?;
+        if !matches!(format.sample_rate, 8_000 | 12_000 | 16_000 | 24_000 | 48_000) {
+            return Err(AudioError::InvalidSampleRate(format.sample_rate));
+        }
+        let decoder = OpusDecoder::new(format.sample_rate as i32, channels)
+            .map_err(|error| AudioError::Codec(error.to_owned()))?;
+        Ok(Self { decoder, channels, sample_rate: format.sample_rate, frame_samples: format.frame_samples })
     }
+
+    pub fn channels(&self) -> u8 { self.channels as u8 }
+    pub fn sample_rate(&self) -> u32 { self.sample_rate }
+    pub fn frame_samples(&self) -> usize { self.frame_samples }
 
     /// Decode one Opus frame. Pass None for a missing frame to invoke Opus PLC.
-    /// The output always reserves one 20 ms frame of interleaved samples.
+    /// The output buffer reserves the negotiated 20 ms frame size.
     pub fn decode_20ms(&mut self, packet: Option<&[u8]>) -> Result<Vec<f32>, AudioError> {
         let input = packet.unwrap_or(&[]);
         if input.len() > MAX_FRAME_BYTES {
             return Err(AudioError::EncodedFrameTooLarge(input.len()));
         }
-        let mut pcm = vec![0.0f32; FRAME_SAMPLES * self.channels];
+        let mut pcm = vec![0.0f32; self.frame_samples * self.channels];
         let decoded = self
             .decoder
-            .decode(input, FRAME_SAMPLES, &mut pcm)
+            .decode(input, self.frame_samples, &mut pcm)
             .map_err(|error| AudioError::Codec(error.to_owned()))?;
         let decoded_samples = decoded
             .checked_mul(self.channels)
@@ -162,36 +210,58 @@ impl VoiceDecoder {
 /// A missing codec descriptor means signed 16-bit little-endian PCM.
 pub enum VoiceSourceDecoder {
     Opus(VoiceDecoder),
-    RawPcm { channels: usize },
+    RawPcm { channels: usize, format: AudioFormat },
 }
 
 impl VoiceSourceDecoder {
     /// codec_name=None selects raw PCM; only Opus is currently supported
     /// when a codec descriptor is present.
     pub fn new(channels: u8, codec_name: Option<&str>) -> Result<Self, AudioError> {
+        Self::new_with_format(channels, codec_name, AudioFormat::default())
+    }
+
+    pub fn new_with_format(
+        channels: u8,
+        codec_name: Option<&str>,
+        format: AudioFormat,
+    ) -> Result<Self, AudioError> {
         let channels = validate_channels(channels)?;
         match codec_name {
             Some(name) if name.eq_ignore_ascii_case("opus") => {
-                Ok(Self::Opus(VoiceDecoder::new(channels as u8)?))
+                Ok(Self::Opus(VoiceDecoder::new_with_format(channels as u8, format)?))
             }
             Some(name) => Err(AudioError::UnsupportedCodec(name.to_owned())),
-            None => Ok(Self::RawPcm { channels }),
+            None => Ok(Self::RawPcm { channels, format }),
         }
     }
 
     pub fn channels(&self) -> u8 {
         match self {
             Self::Opus(decoder) => decoder.channels(),
-            Self::RawPcm { channels } => *channels as u8,
+            Self::RawPcm { channels, .. } => *channels as u8,
         }
     }
 
-    /// Decode one 20 ms source frame. None invokes Opus PLC or silence for PCM.
+    pub fn sample_rate(&self) -> u32 {
+        match self {
+            Self::Opus(decoder) => decoder.sample_rate(),
+            Self::RawPcm { format, .. } => format.sample_rate,
+        }
+    }
+
+    pub fn frame_samples(&self) -> usize {
+        match self {
+            Self::Opus(decoder) => decoder.frame_samples(),
+            Self::RawPcm { format, .. } => format.frame_samples,
+        }
+    }
+
+    /// Decode one negotiated 20 ms source frame. None invokes Opus PLC or silence for PCM.
     pub fn decode_20ms(&mut self, packet: Option<&[u8]>) -> Result<Vec<f32>, AudioError> {
         match self {
             Self::Opus(decoder) => decoder.decode_20ms(packet),
-            Self::RawPcm { channels } => match packet {
-                None => Ok(vec![0.0; FRAME_SAMPLES * *channels]),
+            Self::RawPcm { channels, format } => match packet {
+                None => Ok(vec![0.0; format.frame_samples * *channels]),
                 Some(bytes) => {
                     let samples = bytes.len() / 2;
                     if bytes.len() % 2 != 0 || samples % *channels != 0 {
@@ -207,9 +277,10 @@ impl VoiceSourceDecoder {
     }
 }
 
-/// Stateful linear PCM resampler feeding Opus's fixed 48 kHz clock.
+/// Stateful linear PCM resampler feeding a negotiated Opus clock.
 pub struct PcmResampler {
     input_rate: u32,
+    output_rate: u32,
     channels: usize,
     phase: f64,
     pending: Vec<f32>,
@@ -217,19 +288,31 @@ pub struct PcmResampler {
 
 impl PcmResampler {
     pub fn new(input_rate: u32, channels: u8) -> Result<Self, AudioError> {
+        Self::new_with_output_rate(input_rate, SAMPLE_RATE, channels)
+    }
+
+    pub fn new_with_output_rate(
+        input_rate: u32,
+        output_rate: u32,
+        channels: u8,
+    ) -> Result<Self, AudioError> {
         let channels = validate_channels(channels)?;
         if !(8_000..=192_000).contains(&input_rate) {
             return Err(AudioError::InvalidSampleRate(input_rate));
         }
+        if !(8_000..=192_000).contains(&output_rate) {
+            return Err(AudioError::InvalidSampleRate(output_rate));
+        }
         Ok(Self {
             input_rate,
+            output_rate,
             channels,
             phase: 0.0,
             pending: Vec::new(),
         })
     }
 
-    /// Convert interleaved input PCM to interleaved 48 kHz PCM, preserving
+    /// Convert interleaved input PCM to the negotiated output sample rate, preserving
     /// mono/stereo layout. One input sample of look-ahead is retained for
     /// linear interpolation across callback boundaries.
     pub fn process(&mut self, input: &[f32]) -> Result<Vec<f32>, AudioError> {
@@ -248,7 +331,7 @@ impl PcmResampler {
             return Ok(Vec::new());
         }
 
-        let step = f64::from(self.input_rate) / f64::from(SAMPLE_RATE);
+        let step = f64::from(self.input_rate) / f64::from(self.output_rate);
         let estimated = ((frames as f64 - self.phase) / step).ceil() as usize;
         let mut output = Vec::with_capacity(estimated * self.channels);
         while self.phase < frames as f64 {
@@ -275,9 +358,8 @@ impl PcmResampler {
         self.channels as u8
     }
 
-    pub fn input_rate(&self) -> u32 {
-        self.input_rate
-    }
+    pub fn input_rate(&self) -> u32 { self.input_rate }
+    pub fn output_rate(&self) -> u32 { self.output_rate }
 }
 
 /// Capture-side frame assembler: resample device PCM, convert to signed 16-bit,
@@ -303,11 +385,20 @@ impl VoiceCaptureEncoder {
         input_channels: u8,
         output_channels: u8,
     ) -> Result<Self, AudioError> {
+        Self::new_with_format(input_rate, input_channels, output_channels, AudioFormat::default())
+    }
+
+    pub fn new_with_format(
+        input_rate: u32,
+        input_channels: u8,
+        output_channels: u8,
+        format: AudioFormat,
+    ) -> Result<Self, AudioError> {
         let input_channels = validate_channels(input_channels)?;
         let channels = validate_channels(output_channels)?;
         Ok(Self {
-            resampler: PcmResampler::new(input_rate, input_channels as u8)?,
-            encoder: VoiceEncoder::new(channels as u8)?,
+            resampler: PcmResampler::new_with_output_rate(input_rate, format.sample_rate, input_channels as u8)?,
+            encoder: VoiceEncoder::new_with_format(channels as u8, format)?,
             input_channels,
             channels,
             pending: Vec::new(),
@@ -338,7 +429,7 @@ impl VoiceCaptureEncoder {
             }
         }));
 
-        let frame_len = FRAME_SAMPLES * self.channels;
+        let frame_len = self.encoder.frame_samples() * self.channels;
         let mut frames = Vec::new();
         while self.pending.len() >= frame_len {
             let frame = self.pending.drain(..frame_len).collect::<Vec<_>>();
@@ -354,9 +445,9 @@ impl VoiceCaptureEncoder {
         Ok(frames)
     }
 
-    pub fn channels(&self) -> u8 {
-        self.channels as u8
-    }
+    pub fn channels(&self) -> u8 { self.channels as u8 }
+    pub fn sample_rate(&self) -> u32 { self.encoder.sample_rate() }
+    pub fn frame_samples(&self) -> usize { self.encoder.frame_samples() }
 }
 
 /// Result of requesting the next 20 ms playout slot.
