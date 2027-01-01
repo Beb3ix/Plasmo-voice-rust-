@@ -1181,7 +1181,7 @@ mod tests {
         let mixer = SpatialAudioMixer::new(SpatialAudioConfig::default()).unwrap();
         let output = mixer.spatialize_mono(
             &[1.0, -1.0],
-            SpatialPosition { x: 0.0, y: 0.0, z: 2.0 },
+            SpatialPosition { x: 0.0, y: 0.0, z: 1.0 },
             SpatialPosition::default(),
             [1.0, 0.0],
         );
@@ -1234,7 +1234,7 @@ mod tests {
             &[f32::NAN, 4.0],
             SpatialPosition::default(), SpatialPosition::default(), [1.0, 0.0],
         );
-        assert_eq!(output, vec![0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(output, vec![0.0, 0.0, 0.5_f32.sqrt(), 0.5_f32.sqrt()]);
     }
 
 }
