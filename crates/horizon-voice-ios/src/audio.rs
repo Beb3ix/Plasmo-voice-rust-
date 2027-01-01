@@ -33,7 +33,6 @@ impl VoiceAudio {
   let output_format=AudioFormat{sample_rate:output_supported.sample_rate().0,channels:output_supported.channels()};
   if input_format.sample_rate==0||input_format.channels==0||output_format.sample_rate==0||output_format.channels==0{return Err(VoiceAudioError::Device("iOS returned an invalid audio format".into()));}
   let (capture_writer,capture)=ring::bounded(input_format.sample_rate as usize*input_format.channels as usize/QUEUE_DIVISOR);
-  let (playback,playback_reader)=ring::bounded(output_format.sample_rate as usize*output_format.channels as usize/QUEUE_DIVISOR);
   let input=match input_supported.sample_format(){
    SampleFormat::F32=>build_input::<f32>(&input_device,&input_supported.config(),capture_writer),
    SampleFormat::I16=>build_input::<i16>(&input_device,&input_supported.config(),capture_writer),
@@ -41,7 +40,7 @@ impl VoiceAudio {
    SampleFormat::I32=>build_input::<i32>(&input_device,&input_supported.config(),capture_writer),
    other=>return Err(VoiceAudioError::UnsupportedInputFormat(other))
   }.map_err(VoiceAudioError::Stream)?;
-  // A fresh playback producer is created independently of the input producer.
+  // Playback owns a distinct SPSC queue and callback endpoint.
   let (playback,playback_reader)=ring::bounded(output_format.sample_rate as usize*output_format.channels as usize/QUEUE_DIVISOR);
   let output=match output_supported.sample_format(){
    SampleFormat::F32=>build_output::<f32>(&output_device,&output_supported.config(),playback_reader),

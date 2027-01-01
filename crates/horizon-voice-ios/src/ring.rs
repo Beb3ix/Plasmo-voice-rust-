@@ -55,5 +55,12 @@ impl Consumer {
  #[test]fn sanitizes_samples(){let(mut p,mut c)=bounded(4);p.push(&[f32::NAN,f32::INFINITY,-2.0,0.5]);let mut o=[0.0;4];assert_eq!(c.pop(&mut o),4);assert_eq!(o,[0.0,0.0,-1.0,0.5]);}
  #[test]fn clear_discards_queued_samples(){let(mut p,mut c)=bounded(8);p.push(&[0.1,0.2,0.3]);c.clear();assert!(c.is_empty());}
  #[test]fn producer_flush_is_applied_by_consumer(){let(mut p,mut c)=bounded(8);p.push(&[0.1,0.2,0.3]);p.request_clear();let mut o=[0.0;4];assert_eq!(c.pop(&mut o),0);assert!(c.is_empty());}
+ #[test]fn format_conversion_works_without_intermediate_pcm_buffer(){
+  let(mut producer,mut consumer)=bounded(8);
+  assert_eq!(producer.push_converted(&[i16::MIN,0,i16::MAX],|sample|sample as f32/32768.0),3);
+  let mut output=[0i16;3];
+  assert_eq!(consumer.pop_converted(&mut output,|sample|(sample*32767.0).round() as i16,0),3);
+  assert_eq!(output,[i16::MIN,0,i16::MAX]);
+ }
  #[test]fn transfers_samples_between_threads_in_order(){let(mut p,mut c)=bounded(64);let w=std::thread::spawn(move||{for i in 0..2000{while p.push(&[(i as f32)/2000.0])==0{std::thread::yield_now();}}});let r=std::thread::spawn(move||{let mut v=Vec::with_capacity(2000);let mut one=[0.0];while v.len()<2000{if c.pop(&mut one)==1{v.push(one[0]);}else{std::thread::yield_now();}}v});w.join().unwrap();let v=r.join().unwrap();for(i,x)in v.into_iter().enumerate(){assert_eq!(x,(i as f32)/2000.0);}}
 }
