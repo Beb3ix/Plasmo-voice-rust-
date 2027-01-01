@@ -24,7 +24,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const PANEL_ID: &str = "plasmo_voice";
-const MINECRAFT_VERSION: &str = "26.3";
 const PLASMO_VERSION: &str = "2.2.1";
 const UDP_PROBE_INTERVAL_MS: i64 = 1_000;
 const UDP_SOFT_TIMEOUT_MS: i64 = 7_000;
@@ -548,7 +547,7 @@ impl Hooks for PlasmoVoiceMod {
             }
             match voice.session.handle_control_payload(
                 &payload.data,
-                MINECRAFT_VERSION,
+                host.game_version(),
                 PLASMO_VERSION,
             ) {
                 Ok(actions) => actions,
