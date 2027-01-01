@@ -1187,7 +1187,8 @@ mod tests {
         );
         assert!((output[0] - output[1]).abs() < 1e-6);
         assert!((output[0] - 0.5_f32.sqrt()).abs() < 1e-5);
-        assert!((output[2] + output[3]).abs() < 1e-6);
+        assert!((output[2] - output[3]).abs() < 1e-6);
+        assert!((output[2] + 0.5_f32.sqrt()).abs() < 1e-5);
     }
 
     #[test]
