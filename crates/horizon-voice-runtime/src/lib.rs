@@ -1205,6 +1205,29 @@ mod tests {
     }
 
     #[test]
+    fn source_metadata_snapshot_returns_current_registered_metadata() {
+        let mut router = VoiceAudioRouter::new();
+        let source_id = [0xA1; 16];
+        let player_id = [0xB2; 16];
+        let mut info = source_info(source_id, false, player_id);
+        info.name = Some("initial".into());
+        router.register_source(info, 1).unwrap();
+
+        let snapshot = router.source_info(&source_id).unwrap();
+        assert_eq!(snapshot.id, source_id);
+        assert_eq!(snapshot.name.as_deref(), Some("initial"));
+
+        let mut updated = source_info(source_id, false, player_id);
+        updated.name = Some("updated".into());
+        router.register_source(updated, 2).unwrap();
+        assert_eq!(
+            router.source_info(&source_id).unwrap().name.as_deref(),
+            Some("updated")
+        );
+        assert_eq!(router.source_infos().len(), 1);
+    }
+
+    #[test]
     fn source_metadata_refresh_requests_are_rate_limited_to_one_per_second() {
         let mut router = VoiceAudioRouter::new();
         let source_id = [0x4b; 16];
