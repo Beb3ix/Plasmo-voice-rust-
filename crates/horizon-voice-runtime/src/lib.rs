@@ -7,7 +7,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use horizon_voice_audio::{
-    AudioError, InsertResult, JitterBuffer, PlayoutFrame, VoiceCaptureEncoder,
+    AudioError, AudioFormat, InsertResult, JitterBuffer, PlayoutFrame, VoiceCaptureEncoder,
     VoiceSourceDecoder,
 };
 use horizon_voice_protocol::{
@@ -70,8 +70,9 @@ pub struct SelfSourceStatus {
 #[derive(Clone, PartialEq)]
 pub struct DecodedVoiceFrame {
     pub source_id: [u8; 16],
-    /// Interleaved normalized f32 PCM at 48 kHz.
+    /// Interleaved normalized f32 PCM at the negotiated server sample rate.
     pub pcm: Vec<f32>,
+    pub sample_rate: u32,
     pub channels: u8,
     pub distance: i16,
     pub source_state: u8,
@@ -103,17 +104,16 @@ pub enum VoicePlayout {
 struct Decoder(VoiceSourceDecoder);
 
 impl Decoder {
-    fn new(info: &VoiceSourceInfo) -> Result<Self, RouterError> {
+    fn new(info: &VoiceSourceInfo, format: AudioFormat) -> Result<Self, RouterError> {
         let channels = if info.stereo { 2 } else { 1 };
         let codec = info.decoder_info.as_ref().map(|codec| codec.name.as_str());
-        VoiceSourceDecoder::new(channels, codec)
+        VoiceSourceDecoder::new_with_format(channels, codec, format)
             .map(Self)
             .map_err(map_audio_error)
     }
 
-    fn channels(&self) -> u8 {
-        self.0.channels()
-    }
+    fn channels(&self) -> u8 { self.0.channels() }
+    fn sample_rate(&self) -> u32 { self.0.sample_rate() }
 
     fn decode(&mut self, packet: Option<&[u8]>) -> Result<Vec<f32>, RouterError> {
         self.0.decode_20ms(packet).map_err(map_audio_error)
@@ -131,30 +131,34 @@ fn map_audio_error(error: AudioError) -> RouterError {
 struct SourceStream {
     info: VoiceSourceInfo,
     decoder: Decoder,
+    format: AudioFormat,
     jitter: JitterBuffer,
     distance: i16,
     source_state: u8,
 }
 impl SourceStream {
-    fn new(info: VoiceSourceInfo) -> Result<Self, RouterError> {
-        let decoder = Decoder::new(&info)?;
+    fn new(info: VoiceSourceInfo, format: AudioFormat) -> Result<Self, RouterError> {
+        let decoder = Decoder::new(&info, format)?;
         let source_state = info.state;
         Ok(Self {
             info,
             decoder,
+            format,
             jitter: JitterBuffer::new(3, 32),
             distance: 0,
             source_state,
         })
     }
 
-    fn update(&mut self, info: VoiceSourceInfo) -> Result<(), RouterError> {
+    fn update(&mut self, info: VoiceSourceInfo, format: AudioFormat) -> Result<(), RouterError> {
         let decoder_changed = self.info.stereo != info.stereo
-            || self.info.decoder_info != info.decoder_info;
+            || self.info.decoder_info != info.decoder_info
+            || self.format != format;
         if decoder_changed {
-            self.decoder = Decoder::new(&info)?;
+            self.decoder = Decoder::new(&info, format)?;
             self.jitter.reset();
         }
+        self.format = format;
         self.source_state = info.state;
         self.info = info;
         Ok(())
@@ -174,6 +178,7 @@ struct PendingSource {
 /// Maintains independent decoder and jitter state for each Plasmo Voice source.
 #[derive(Default)]
 pub struct VoiceAudioRouter {
+    audio_format: AudioFormat,
     sources: HashMap<[u8; 16], SourceStream>,
     pending: HashMap<[u8; 16], PendingSource>,
     refresh_requests: BTreeSet<[u8; 16]>,
@@ -184,6 +189,28 @@ pub struct VoiceAudioRouter {
 }
 impl VoiceAudioRouter {
     pub fn new() -> Self { Self::default() }
+    pub fn audio_format(&self) -> AudioFormat { self.audio_format }
+
+    /// Apply the sample rate negotiated in ConfigPacket. Existing source decoders
+    /// are rebuilt atomically and their jitter queues are flushed.
+    pub fn set_audio_format(&mut self, format: AudioFormat) -> Result<(), RouterError> {
+        if self.audio_format == format {
+            return Ok(());
+        }
+        let replacements = self.sources.iter()
+            .map(|(id, source)| Ok((*id, Decoder::new(&source.info, format)?)))
+            .collect::<Result<Vec<_>, RouterError>>()?;
+        for (id, decoder) in replacements {
+            if let Some(source) = self.sources.get_mut(&id) {
+                source.decoder = decoder;
+                source.format = format;
+                source.jitter.reset();
+            }
+        }
+        self.audio_format = format;
+        Ok(())
+    }
+
     pub fn source_count(&self) -> usize { self.sources.len() }
     pub fn pending_source_count(&self) -> usize { self.pending.len() }
     pub fn pending_source_ids(&self) -> impl Iterator<Item = &[u8; 16]> { self.pending.keys() }
@@ -233,7 +260,7 @@ impl VoiceAudioRouter {
             .ok_or(RouterError::UnknownSource(*source_id))?;
         if muted {
             source.jitter.reset();
-            source.decoder = Decoder::new(&source.info)?;
+            source.decoder = Decoder::new(&source.info, source.format)?;
             self.muted_sources.insert(*source_id);
         } else {
             self.muted_sources.remove(source_id);
@@ -264,7 +291,7 @@ impl VoiceAudioRouter {
         if deafened && !self.deafened {
             for source in self.sources.values_mut() {
                 source.jitter.reset();
-                source.decoder = Decoder::new(&source.info)?;
+                source.decoder = Decoder::new(&source.info, source.format)?;
             }
         }
         self.deafened = deafened;
@@ -322,9 +349,9 @@ impl VoiceAudioRouter {
         self.expire_pending(now_ms);
         let id = info.id;
         if let Some(source) = self.sources.get_mut(&id) {
-            source.update(info)?;
+            source.update(info, self.audio_format)?;
         } else {
-            self.sources.insert(id, SourceStream::new(info)?);
+            self.sources.insert(id, SourceStream::new(info, self.audio_format)?);
         }
         self.refresh_requests.remove(&id);
         self.last_source_info_request_ms.remove(&id);
@@ -405,7 +432,7 @@ impl VoiceAudioRouter {
         match packet {
             PendingPacket::Audio { sequence, data, distance, source_state } => {
                 if source.jitter.end_sequence().is_some_and(|end| sequence > end) {
-                    source.decoder = Decoder::new(&source.info)?;
+                    source.decoder = Decoder::new(&source.info, source.format)?;
                 }
                 let result = source.jitter.insert(sequence, data);
                 source.distance = distance;
@@ -460,6 +487,7 @@ impl VoiceAudioRouter {
                 Ok(Some(VoicePlayout::Frame(DecodedVoiceFrame {
                     source_id: *source_id,
                     pcm,
+                    sample_rate: source.decoder.sample_rate(),
                     channels: source.decoder.channels(),
                     distance: source.distance,
                     source_state: source.source_state,
@@ -471,6 +499,7 @@ impl VoiceAudioRouter {
                 Ok(Some(VoicePlayout::Frame(DecodedVoiceFrame {
                     source_id: *source_id,
                     pcm,
+                    sample_rate: source.decoder.sample_rate(),
                     channels: source.decoder.channels(),
                     distance: source.distance,
                     source_state: source.source_state,
@@ -526,7 +555,7 @@ impl VoiceAudioRouter {
     pub fn reset_streams(&mut self) -> Result<(), RouterError> {
         for source in self.sources.values_mut() {
             source.jitter.reset();
-            source.decoder = Decoder::new(&source.info)?;
+            source.decoder = Decoder::new(&source.info, source.format)?;
         }
         self.pending.clear();
         self.refresh_requests.clear();
@@ -536,6 +565,7 @@ impl VoiceAudioRouter {
 
     pub fn clear(&mut self) {
         self.sources.clear();
+        self.audio_format = AudioFormat::default();
         self.pending.clear();
         self.refresh_requests.clear();
         self.last_source_info_request_ms.clear();
@@ -624,17 +654,30 @@ impl VoiceCapturePipeline {
         input_channels: u8,
         output_channels: u8,
     ) -> Result<Self, CapturePipelineError> {
+        Self::new_with_format(input_sample_rate, input_channels, output_channels, AudioFormat::default())
+    }
+
+    /// Construct a capture pipeline using the server-negotiated Opus rate/frame size.
+    pub fn new_with_format(
+        input_sample_rate: u32,
+        input_channels: u8,
+        output_channels: u8,
+        format: AudioFormat,
+    ) -> Result<Self, CapturePipelineError> {
         Ok(Self {
-            encoder: VoiceCaptureEncoder::new_with_channels(
+            encoder: VoiceCaptureEncoder::new_with_format(
                 input_sample_rate,
                 input_channels,
                 output_channels,
+                format,
             )?,
             next_sequence: 0,
         })
     }
 
     pub fn channels(&self) -> u8 { self.encoder.channels() }
+    pub fn sample_rate(&self) -> u32 { self.encoder.sample_rate() }
+    pub fn frame_samples(&self) -> usize { self.encoder.frame_samples() }
     pub fn next_sequence(&self) -> i64 { self.next_sequence }
 
     /// Convert arbitrary microphone callback chunks into numbered 20 ms Opus frames.
@@ -786,8 +829,18 @@ impl VoiceRuntime {
     ) -> Result<Vec<SessionAction>, VoiceRuntimeError> {
         let actions = self.session.handle_control_payload(payload, minecraft_version, mod_version)?;
         for action in &actions {
-            if let SessionAction::ControlEvent(packet) = action {
-                self.audio.apply_control_packet(packet, now_ms)?;
+            match action {
+                SessionAction::Configured => {
+                    if let Some(config) = self.session.negotiated_config() {
+                        let format = AudioFormat::new(config.sample_rate)
+                            .map_err(RouterError::Audio)?;
+                        self.audio.set_audio_format(format)?;
+                    }
+                }
+                SessionAction::ControlEvent(packet) => {
+                    self.audio.apply_control_packet(packet, now_ms)?;
+                }
+                _ => {}
             }
         }
         Ok(actions)
