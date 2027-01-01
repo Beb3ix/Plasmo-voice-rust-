@@ -301,7 +301,7 @@ pub(super) struct Remote {
     voice_source_lines: HashMap<[u8; 16], horizon_voice_protocol::VoiceSourceLine>,
     voice_activations: HashMap<[u8; 16], horizon_voice_protocol::VoiceActivation>,
     voice_jitter: HashMap<[u8; 16], horizon_voice_audio::JitterBuffer>,
-    voice_decoders: HashMap<[u8; 16], horizon_voice_audio::VoiceDecoder>,
+    voice_decoders: HashMap<[u8; 16], horizon_voice_audio::VoiceSourceDecoder>,
     voice_source_ends: HashMap<[u8; 16], i64>,
     pub(super) builtin: Arc<Builtin>,
     lang: Arc<Language>,
@@ -1573,22 +1573,16 @@ impl Game<'_> {
                         }
                         Ok(horizon_voice_protocol::ControlPacket::SourceInfo(source)) => {
                             let source_id = source.id;
-                            let channels = if source.stereo { 2 } else { 1 };
-                            remote.voice_sources.insert(source_id, source);
-                            remote.voice_jitter.entry(source_id).or_default();
-                            if !remote.voice_decoders.contains_key(&source_id) {
-                                match horizon_voice_audio::VoiceDecoder::new(channels) {
-                                    Ok(decoder) => {
-                                        remote.voice_decoders.insert(source_id, decoder);
-                                    }
-                                    Err(error) => {
-                                        log::warn!(
-                                            "Horizon: cannot create Plasmo Voice decoder: {error}"
-                                        );
-                                    }
-                                }
+                            if let Err(error) = remote.register_voice_source(source) {
+                                remote.voice_sources.remove(&source_id);
+                                remote.voice_jitter.remove(&source_id);
+                                remote.voice_decoders.remove(&source_id);
+                                remote.voice_source_ends.remove(&source_id);
+                                self.audio.remove_voice_source(source_id);
+                                log::warn!(
+                                    "Horizon: cannot configure Plasmo Voice source decoder: {error}"
+                                );
                             }
-                            remote.voice_source_ends.remove(&source_id);
                         }
                         Ok(horizon_voice_protocol::ControlPacket::SelfSourceInfo {
                             source_info,
@@ -1597,18 +1591,19 @@ impl Game<'_> {
                             ..
                         }) => {
                             let source_id = source_info.id;
-                            let channels = if source_info.stereo { 2 } else { 1 };
+                            let source_stereo = source_info.stereo;
                             remote.voice_active_activation = Some(activation_id);
                             remote.voice_tx_sequence = sequence;
-                            remote.voice_active_stereo = source_info.stereo;
-                            remote.voice_sources.insert(source_id, source_info);
-                            remote.voice_jitter.entry(source_id).or_default();
-                            if !remote.voice_decoders.contains_key(&source_id) {
-                                if let Ok(decoder) =
-                                    horizon_voice_audio::VoiceDecoder::new(channels)
-                                {
-                                    remote.voice_decoders.insert(source_id, decoder);
-                                }
+                            remote.voice_active_stereo = source_stereo;
+                            if let Err(error) = remote.register_voice_source(source_info) {
+                                remote.voice_sources.remove(&source_id);
+                                remote.voice_jitter.remove(&source_id);
+                                remote.voice_decoders.remove(&source_id);
+                                remote.voice_source_ends.remove(&source_id);
+                                self.audio.remove_voice_source(source_id);
+                                log::warn!(
+                                    "Horizon: cannot configure local Plasmo Voice source decoder: {error}"
+                                );
                             }
                         }
                         Ok(horizon_voice_protocol::ControlPacket::SourceAudioEnd {
@@ -7374,6 +7369,32 @@ impl horizon_client::interaction_input::InteractionWorld for RemoteInputWorld<'_
 }
 
 impl Remote {
+    /// Install or refresh a source decoder from the server's SourceInfo metadata.
+    /// Changes to codec or channel layout reset both decoder and jitter state.
+    fn register_voice_source(
+        &mut self,
+        source: horizon_voice_protocol::VoiceSourceInfo,
+    ) -> Result<()> {
+        let source_id = source.id;
+        let decoder_changed = self.voice_sources.get(&source_id).is_none_or(|current| {
+            current.stereo != source.stereo || current.decoder_info != source.decoder_info
+        });
+
+        if decoder_changed {
+            let channels = if source.stereo { 2 } else { 1 };
+            let codec = source.decoder_info.as_ref().map(|info| info.name.as_str());
+            let decoder = horizon_voice_audio::VoiceSourceDecoder::new(channels, codec)?;
+            self.voice_decoders.insert(source_id, decoder);
+            self.voice_jitter.entry(source_id).or_default().reset();
+        } else {
+            self.voice_jitter.entry(source_id).or_default();
+        }
+
+        self.voice_sources.insert(source_id, source);
+        self.voice_source_ends.remove(&source_id);
+        Ok(())
+    }
+
     /// Whether the encrypted UDP path has answered the Plasmo ping handshake.
     pub(super) fn voice_udp_connected(&self) -> bool {
         self.voice_udp.is_some()
