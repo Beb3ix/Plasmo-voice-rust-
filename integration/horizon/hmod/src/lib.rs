@@ -33,6 +33,8 @@ const AUDIO_FRAME_INTERVAL_MS: i64 = 20;
 struct VoicePanel {
     size: [f32; 2],
     widgets: Widgets,
+    toggle_voice: WidgetId,
+    toggle_deafen: WidgetId,
     close: WidgetId,
 }
 
@@ -40,11 +42,19 @@ impl VoicePanel {
     fn new(width: f32, height: f32, panel_top: f32) -> Self {
         let left = (width / 2.0 - 116.0).max(8.0);
         let mut widgets = Widgets::new();
+        let toggle_voice = widgets.add_button(Button::new(
+            [left + 8.0, panel_top + 174.0, 104.0, 20.0],
+            Text::literal("Toggle Voice"),
+        ));
+        let toggle_deafen = widgets.add_button(Button::new(
+            [left + 120.0, panel_top + 174.0, 104.0, 20.0],
+            Text::literal("Toggle Deafen"),
+        ));
         let close = widgets.add_button(Button::new(
-            [left + 72.0, panel_top + 164.0, 88.0, 20.0],
+            [left + 84.0, panel_top + 198.0, 64.0, 18.0],
             Text::literal("Close"),
         ));
-        Self { size: [width, height], widgets, close }
+        Self { size: [width, height], widgets, toggle_voice, toggle_deafen, close }
     }
 }
 
@@ -68,6 +78,8 @@ struct VoiceClientState {
     pending_control_payloads: VecDeque<Vec<u8>>,
     last_error: Option<String>,
     keep_alives: usize,
+    receive_enabled: bool,
+    deafened: bool,
 }
 
 impl Default for VoiceClientState {
@@ -86,6 +98,8 @@ impl Default for VoiceClientState {
             pending_control_payloads: VecDeque::new(),
             last_error: None,
             keep_alives: 0,
+            receive_enabled: true,
+            deafened: false,
         }
     }
 }
@@ -109,6 +123,8 @@ impl VoiceClientState {
         self.last_playout_ms = None;
         self.last_error = None;
         self.keep_alives = 0;
+        self.receive_enabled = true;
+        self.deafened = false;
     }
 
     fn set_error(&mut self, message: impl Into<String>) {
@@ -134,6 +150,18 @@ impl PlasmoVoiceMod {
         if let Outcome::Pressed(id) = outcome {
             if id == panel.close {
                 self.close_requested.store(true, Ordering::Relaxed);
+            } else if id == panel.toggle_voice || id == panel.toggle_deafen {
+                let mut voice = self.voice.lock().unwrap();
+                if id == panel.toggle_voice {
+                    voice.receive_enabled = !voice.receive_enabled;
+                } else {
+                    voice.deafened = !voice.deafened;
+                }
+                // Stop buffered PCM immediately. The router keeps consuming
+                // network frames, and recreates output streams when unmuted.
+                for (_, stream) in voice.streams.drain() {
+                    stream.stream.stop();
+                }
             }
         }
     }
@@ -428,6 +456,9 @@ impl PlasmoVoiceMod {
             for source_id in source_ids {
                 match voice.audio.next_playout(&source_id) {
                     Ok(Some(VoicePlayout::Frame(frame))) => {
+                        if !voice.receive_enabled || voice.deafened {
+                            continue;
+                        }
                         let channels = frame.channels.max(1);
                         let sample_rate = frame.sample_rate;
                         let replace_stream = voice.streams.get(&source_id).is_some_and(|stream| {
@@ -689,10 +720,10 @@ impl Hooks for PlasmoVoiceMod {
 
         let [width, height] = event.draw.size();
         let panel_left = (width / 2.0 - 116.0).max(8.0);
-        let panel_top = (height / 2.0 - 98.0).max(8.0);
+        let panel_top = (height / 2.0 - 110.0).max(8.0);
 
         event.draw.fill([0.0, 0.0, width, height], 0x70000000);
-        event.draw.fill([panel_left, panel_top, 232.0, 196.0], 0xF0182030);
+        event.draw.fill([panel_left, panel_top, 232.0, 220.0], 0xF0182030);
         event.draw.fill([panel_left, panel_top, 232.0, 3.0], 0xFF65D7A0);
         event.draw.text("PLASMO VOICE", [panel_left + 14.0, panel_top + 14.0], 0xFFFFFFFF, true);
         event.draw.text(
@@ -757,10 +788,22 @@ impl Hooks for PlasmoVoiceMod {
             0xFFB8C4D8,
             false,
         );
+        event.draw.text(
+            &format!("Voice receive: {}", if voice.receive_enabled { "ON" } else { "OFF" }),
+            [panel_left + 14.0, panel_top + 138.0],
+            if voice.receive_enabled { 0xFF65D7A0 } else { 0xFFFF9C80 },
+            false,
+        );
+        event.draw.text(
+            &format!("Deafen: {}", if voice.deafened { "ON" } else { "OFF" }),
+            [panel_left + 14.0, panel_top + 154.0],
+            if voice.deafened { 0xFFFFC080 } else { 0xFFB8C4D8 },
+            false,
+        );
         if let Some(error) = voice.last_error.as_ref() {
             event.draw.text(
                 &error.chars().take(31).collect::<String>(),
-                [panel_left + 14.0, panel_top + 138.0],
+                [panel_left + 14.0, panel_top + 170.0],
                 0xFFFF9C80,
                 false,
             );
