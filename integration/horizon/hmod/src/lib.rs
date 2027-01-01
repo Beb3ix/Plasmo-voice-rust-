@@ -7,6 +7,7 @@
 use horizon_voice_protocol::{
     ControlPacket, Datagram, Header, PacketKind, VoicePacket, CONTROL_CHANNEL,
 };
+use horizon_voice_audio::AudioFormat;
 use horizon_voice_runtime::{VoiceAudioRouter, VoicePlayout};
 use horizon_voice_session::{SessionAction, VoiceSession, VoiceSessionState};
 
@@ -18,7 +19,7 @@ use mod_api::{
     ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent, ScreenRenderPostEvent,
     ServerboundPlayPacket, SoundSource, StreamSpec, Text, UdpDatagramSocket,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -28,7 +29,6 @@ const MINECRAFT_VERSION: &str = "26.3";
 const PLASMO_VERSION: &str = "2.2.1";
 const UDP_PROBE_INTERVAL_MS: i64 = 1_000;
 const AUDIO_FRAME_INTERVAL_MS: i64 = 20;
-const AUDIO_SAMPLE_RATE: u32 = 48_000;
 
 struct VoicePanel {
     size: [f32; 2],
@@ -50,6 +50,7 @@ impl VoicePanel {
 
 struct ActiveAudioStream {
     channels: u8,
+    sample_rate: u32,
     stream: Arc<dyn mod_api::AudioStreamSource>,
 }
 
@@ -62,6 +63,7 @@ struct VoiceClientState {
     last_playout_ms: Option<i64>,
     streams: HashMap<[u8; 16], ActiveAudioStream>,
     stream_errors: HashSet<[u8; 16]>,
+    pending_control_payloads: VecDeque<Vec<u8>>,
     last_error: Option<String>,
     keep_alives: usize,
 }
@@ -77,6 +79,7 @@ impl Default for VoiceClientState {
             last_playout_ms: None,
             streams: HashMap::new(),
             stream_errors: HashSet::new(),
+            pending_control_payloads: VecDeque::new(),
             last_error: None,
             keep_alives: 0,
         }
@@ -92,6 +95,7 @@ impl VoiceClientState {
             stream.stream.stop();
         }
         self.stream_errors.clear();
+        self.pending_control_payloads.clear();
         self.audio.clear();
         self.session.disconnect();
         self.udp_confirmed = false;
@@ -265,6 +269,10 @@ impl PlasmoVoiceMod {
                 if let Err(error) = voice.audio.push_datagram(&packet, timestamp_ms) {
                     voice.set_error(format!("voice audio packet rejected: {error}"));
                 }
+                for source_id in voice.audio.take_source_info_requests(timestamp_ms) {
+                    voice.pending_control_payloads
+                        .push_back(ControlPacket::encode_source_info_request(&source_id));
+                }
             }
             Err(error) => {
                 self.udp_datagrams_rejected.fetch_add(1, Ordering::Relaxed);
@@ -369,11 +377,21 @@ impl PlasmoVoiceMod {
                 match voice.audio.next_playout(&source_id) {
                     Ok(Some(VoicePlayout::Frame(frame))) => {
                         let channels = frame.channels.max(1);
+                        let sample_rate = frame.sample_rate;
+                        let replace_stream = voice.streams.get(&source_id).is_some_and(|stream| {
+                            stream.channels != channels || stream.sample_rate != sample_rate
+                        });
+                        if replace_stream {
+                            if let Some(stream) = voice.streams.remove(&source_id) {
+                                stream.stream.stop();
+                            }
+                            voice.stream_errors.remove(&source_id);
+                        }
                         if !voice.streams.contains_key(&source_id)
                             && !voice.stream_errors.contains(&source_id)
                         {
                             let spec = StreamSpec::new(
-                                AUDIO_SAMPLE_RATE,
+                                sample_rate,
                                 channels as u16,
                                 SoundSource::Voice,
                             )
@@ -382,7 +400,7 @@ impl PlasmoVoiceMod {
                                 Ok(stream) => {
                                     voice.streams.insert(
                                         source_id,
-                                        ActiveAudioStream { channels, stream },
+                                        ActiveAudioStream { channels, sample_rate, stream },
                                     );
                                 }
                                 Err(error) => {
@@ -508,11 +526,36 @@ impl Hooks for PlasmoVoiceMod {
                 }
                 SessionAction::OpenUdp { .. } => {
                     let mut voice = self.voice.lock().unwrap();
+                    if let Some(socket) = voice.udp_socket.take() {
+                        socket.close();
+                    }
+                    for (_, stream) in voice.streams.drain() {
+                        stream.stream.stop();
+                    }
+                    voice.stream_errors.clear();
+                    voice.audio.clear();
                     voice.udp_confirmed = false;
                     voice.last_probe_ms = None;
                     voice.last_playout_ms = Some(timestamp_ms);
                 }
-                SessionAction::Configured => {}
+                SessionAction::Configured => {
+                    let mut voice = self.voice.lock().unwrap();
+                    let sample_rate = voice.session.negotiated_config()
+                        .map(|config| config.sample_rate);
+                    match sample_rate.and_then(|rate| AudioFormat::new(rate).ok()) {
+                        Some(format) => {
+                            if let Err(error) = voice.audio.set_audio_format(format) {
+                                voice.set_error(format!("negotiated audio format rejected: {error}"));
+                            } else {
+                                for (_, stream) in voice.streams.drain() {
+                                    stream.stream.stop();
+                                }
+                                voice.stream_errors.clear();
+                            }
+                        }
+                        None => voice.set_error("server did not negotiate a supported voice sample rate"),
+                    }
+                }
                 SessionAction::ControlEvent(packet) => {
                     self.handle_control_packet(packet, timestamp_ms);
                 }
@@ -547,6 +590,17 @@ impl Hooks for PlasmoVoiceMod {
 
         self.open_udp_socket_if_needed(host, timestamp_ms);
         self.tick_udp(timestamp_ms);
+
+        let pending_control = {
+            let mut voice = self.voice.lock().unwrap();
+            voice.pending_control_payloads.drain(..).collect::<Vec<_>>()
+        };
+        for payload in pending_control {
+            if let Err(error) = send_control_payload(host, payload) {
+                self.voice.lock().unwrap().set_error(error);
+            }
+        }
+
         self.tick_playout(host, timestamp_ms);
     }
 
