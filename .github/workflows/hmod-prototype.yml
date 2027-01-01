@@ -49,6 +49,7 @@ jobs:
           cargo_manifest = Path("plasmo_voice/Cargo.toml")
           cargo_content = cargo_manifest.read_text()
           dependencies = [
+              'horizon-voice-audio = { path = "../../../../crates/horizon-voice-audio" }',
               'horizon-voice-protocol = { path = "../../../../crates/horizon-voice-protocol" }',
               'horizon-voice-session = { path = "../../../../crates/horizon-voice-session" }',
               'horizon-voice-runtime = { path = "../../../../crates/horizon-voice-runtime" }',
