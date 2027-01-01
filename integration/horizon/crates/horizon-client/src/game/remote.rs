@@ -1395,7 +1395,7 @@ impl Game<'_> {
                             remote.voice_source_ends.clear();
                             self.voice_mic_enabled = false;
 
-                            // Plasmo Voice 2.2.1 requires the client's X.509 RSA-2048 public key
+                            // Plasmo Voice 2.2.2 requires the client's X.509 RSA-2048 public key
                             // in PlayerInfo before it will send the configuration packet.
                             let key = match horizon_protocol::rsa::RsaPrivateKey::generate(2048) {
                                 Ok(key) => key,
@@ -1411,7 +1411,7 @@ impl Game<'_> {
                                 false,
                                 false,
                                 horizon_core::VANILLA_VERSION,
-                                "2.2.1",
+                                "2.2.2",
                                 &public_key,
                             ) {
                                 Ok(response) => {
