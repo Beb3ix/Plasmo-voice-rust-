@@ -931,6 +931,11 @@ mod tests {
         VoiceEncoder::new(1).unwrap().encode_20ms(&pcm).unwrap()
     }
 
+    fn stereo_opus_frame() -> Vec<u8> {
+        let pcm = vec![0i16; FRAME_SAMPLES * 2];
+        VoiceEncoder::new(2).unwrap().encode_20ms(&pcm).unwrap()
+    }
+
     #[test]
     fn decoded_frame_debug_redacts_pcm_samples() {
         let frame = DecodedVoiceFrame {
@@ -965,6 +970,32 @@ mod tests {
         assert_eq!(frame.channels, 1);
         assert_eq!(frame.pcm.len(), FRAME_SAMPLES);
         assert!(!frame.packet_loss_concealment);
+    }
+
+    #[test]
+    fn source_info_reconfiguration_rebuilds_stereo_decoder_and_resets_jitter() {
+        let mut router = VoiceAudioRouter::new();
+        let source_id = [0x34; 16];
+        let player_id = [0x45; 16];
+        router.register_source(source_info(source_id, false, player_id), 0).unwrap();
+        for sequence in 1..=3 {
+            router.push_datagram(&source_packet(source_id, sequence, opus_frame()), sequence).unwrap();
+        }
+
+        router.register_source(source_info(source_id, true, player_id), 100).unwrap();
+        assert_eq!(router.next_playout(&source_id).unwrap(), None);
+
+        for sequence in 4..=6 {
+            router.push_datagram(
+                &source_packet(source_id, sequence, stereo_opus_frame()),
+                100 + sequence,
+            ).unwrap();
+        }
+        let Some(VoicePlayout::Frame(frame)) = router.next_playout(&source_id).unwrap() else {
+            panic!("expected reconfigured stereo frame");
+        };
+        assert_eq!(frame.channels, 2);
+        assert_eq!(frame.pcm.len(), FRAME_SAMPLES * 2);
     }
 
     #[test]
