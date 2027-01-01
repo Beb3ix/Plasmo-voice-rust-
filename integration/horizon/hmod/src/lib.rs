@@ -28,6 +28,8 @@ const PANEL_ID: &str = "plasmo_voice";
 const MINECRAFT_VERSION: &str = "26.3";
 const PLASMO_VERSION: &str = "2.2.1";
 const UDP_PROBE_INTERVAL_MS: i64 = 1_000;
+const UDP_SOFT_TIMEOUT_MS: i64 = 7_000;
+const UDP_HARD_TIMEOUT_MS: i64 = 30_000;
 const AUDIO_FRAME_INTERVAL_MS: i64 = 20;
 
 struct VoicePanel {
@@ -59,6 +61,7 @@ struct VoiceClientState {
     audio: VoiceAudioRouter,
     udp_socket: Option<Arc<dyn UdpDatagramSocket>>,
     udp_confirmed: bool,
+    last_keep_alive_ms: Option<i64>,
     last_probe_ms: Option<i64>,
     last_playout_ms: Option<i64>,
     streams: HashMap<[u8; 16], ActiveAudioStream>,
@@ -75,6 +78,7 @@ impl Default for VoiceClientState {
             audio: VoiceAudioRouter::default(),
             udp_socket: None,
             udp_confirmed: false,
+            last_keep_alive_ms: None,
             last_probe_ms: None,
             last_playout_ms: None,
             streams: HashMap::new(),
@@ -99,6 +103,7 @@ impl VoiceClientState {
         self.audio.clear();
         self.session.disconnect();
         self.udp_confirmed = false;
+        self.last_keep_alive_ms = None;
         self.last_probe_ms = None;
         self.last_playout_ms = None;
         self.last_error = None;
@@ -256,6 +261,7 @@ impl PlasmoVoiceMod {
             } else {
                 voice.keep_alives = voice.keep_alives.saturating_add(1);
             }
+            voice.last_keep_alive_ms = Some(timestamp_ms);
             return;
         }
 
@@ -313,6 +319,7 @@ impl PlasmoVoiceMod {
             voice.udp_socket.take();
             voice.session.mark_udp_disconnected();
             voice.udp_confirmed = false;
+            voice.last_keep_alive_ms = None;
             voice.last_probe_ms = None;
             voice.last_playout_ms = None;
             for (_, stream) in voice.streams.drain() {
@@ -322,6 +329,25 @@ impl PlasmoVoiceMod {
                 voice.set_error(format!("audio router reset after UDP loss failed: {error}"));
             }
             return;
+        }
+
+        if voice.udp_confirmed
+            && voice.last_keep_alive_ms.is_some_and(|last| {
+                timestamp_ms.saturating_sub(last) > UDP_HARD_TIMEOUT_MS
+            })
+        {
+            voice.udp_confirmed = false;
+            voice.last_keep_alive_ms = None;
+            voice.last_probe_ms = None;
+            voice.session.mark_udp_disconnected();
+            for (_, stream) in voice.streams.drain() {
+                stream.stream.stop();
+            }
+            voice.stream_errors.clear();
+            if let Err(error) = voice.audio.reset_streams() {
+                voice.set_error(format!("audio reset after UDP timeout failed: {error}"));
+            }
+            voice.set_error("UDP keep-alive timed out; reconnecting");
         }
 
         if !voice.udp_confirmed
@@ -549,6 +575,7 @@ impl Hooks for PlasmoVoiceMod {
                         }
                     }
                     voice.udp_confirmed = false;
+                    voice.last_keep_alive_ms = None;
                     voice.last_probe_ms = None;
                     voice.last_playout_ms = Some(timestamp_ms);
                 }
@@ -657,7 +684,14 @@ impl Hooks for PlasmoVoiceMod {
             0xFFB8C4D8,
             false,
         );
-        let udp_status = if voice.udp_socket.is_some() && voice.udp_confirmed {
+        let udp_status = if voice.udp_socket.is_some()
+            && voice.udp_confirmed
+            && voice.last_keep_alive_ms.is_some_and(|last| {
+                now_ms().saturating_sub(last) > UDP_SOFT_TIMEOUT_MS
+            })
+        {
+            "UDP: degraded (keep-alive delayed)".to_owned()
+        } else if voice.udp_socket.is_some() && voice.udp_confirmed {
             "UDP: authenticated".to_owned()
         } else if voice.udp_socket.is_some() {
             "UDP: probing server...".to_owned()
@@ -675,10 +709,12 @@ impl Hooks for PlasmoVoiceMod {
         );
         event.draw.text(
             &format!(
-                "Control {} | UDP {} | Played {}",
+                "Control {} | UDP {} | Dropped {} | Played {} | Keepalive {}",
                 self.plasmo_payloads_received.load(Ordering::Relaxed),
                 self.udp_datagrams_received.load(Ordering::Relaxed),
+                self.udp_datagrams_rejected.load(Ordering::Relaxed),
                 self.audio_frames_played.load(Ordering::Relaxed),
+                voice.keep_alives,
             ),
             [panel_left + 14.0, panel_top + 122.0],
             0xFFB8C4D8,
