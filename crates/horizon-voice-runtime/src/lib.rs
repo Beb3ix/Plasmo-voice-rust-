@@ -1392,4 +1392,36 @@ mod tests {
         assert_eq!(frame.channels, 1);
     }
 
+    #[test]
+    fn deafen_flushes_remote_audio_and_resumes_with_fresh_prebuffer() {
+        let mut router = VoiceAudioRouter::new();
+        let source_id = [0x6a; 16];
+        router.register_source(source_info(source_id, false, [0x44; 16]), 0).unwrap();
+        for sequence in 1..=3 {
+            router.push_datagram(
+                &source_packet(source_id, sequence, opus_frame()),
+                100 + sequence * 20,
+            ).unwrap();
+        }
+
+        router.set_deafened(true).unwrap();
+        assert!(router.is_deafened());
+        assert_eq!(router.next_playout_at(&source_id, 200).unwrap(), None);
+
+        router.set_deafened(false).unwrap();
+        assert!(!router.is_deafened());
+        assert_eq!(router.next_playout_at(&source_id, 200).unwrap(), None);
+
+        for sequence in 4..=6 {
+            router.push_datagram(
+                &source_packet(source_id, sequence, opus_frame()),
+                220 + sequence * 20,
+            ).unwrap();
+        }
+        let Some(VoicePlayout::Frame(frame)) = router.next_playout_at(&source_id, 320).unwrap() else {
+            panic!("expected fresh audio after deafen is released");
+        };
+        assert_eq!(frame.source_id, source_id);
+    }
+
 }
