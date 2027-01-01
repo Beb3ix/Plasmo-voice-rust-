@@ -1355,6 +1355,29 @@ mod tests {
     }
 
     #[test]
+    fn voice_source_resamples_negotiated_rate_to_device_rate() {
+        let mut mixer = Mixer::default();
+        mixer.voice_channels.insert(
+            [0x44; 16],
+            VoicePlayback {
+                samples: VecDeque::from(vec![0.0, 1.0, 0.0]),
+                sample_rate: 24_000,
+                channels: 1,
+                phase: 0.0,
+                at: None,
+                gain: 1.0,
+                max_distance: None,
+            },
+        );
+        let mut output = [0.0; 8];
+        mix(&mut mixer, &mut output, 2, 48_000);
+        // 24 kHz voice input advances half a source frame per 48 kHz output frame.
+        assert!((output[0] - 0.0).abs() < 1e-6);
+        assert!((output[2] - 0.5).abs() < 1e-6);
+        assert!((output[4] - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
     fn voice_source_resamples_48khz_pcm_to_device_rate() {
         let mut mixer = Mixer::default();
         mixer.voice_channels.insert(
