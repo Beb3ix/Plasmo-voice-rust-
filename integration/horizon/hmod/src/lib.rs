@@ -41,7 +41,7 @@ impl VoicePanel {
         let left = (width / 2.0 - 116.0).max(8.0);
         let mut widgets = Widgets::new();
         let close = widgets.add_button(Button::new(
-            [left + 72.0, panel_top + 138.0, 88.0, 20.0],
+            [left + 72.0, panel_top + 164.0, 88.0, 20.0],
             Text::literal("Close"),
         ));
         Self { size: [width, height], widgets, close }
@@ -557,10 +557,10 @@ impl Hooks for PlasmoVoiceMod {
 
         let [width, height] = event.draw.size();
         let panel_left = (width / 2.0 - 116.0).max(8.0);
-        let panel_top = (height / 2.0 - 78.0).max(8.0);
+        let panel_top = (height / 2.0 - 98.0).max(8.0);
 
         event.draw.fill([0.0, 0.0, width, height], 0x70000000);
-        event.draw.fill([panel_left, panel_top, 232.0, 164.0], 0xF0182030);
+        event.draw.fill([panel_left, panel_top, 232.0, 196.0], 0xF0182030);
         event.draw.fill([panel_left, panel_top, 232.0, 3.0], 0xFF65D7A0);
         event.draw.text("PLASMO VOICE", [panel_left + 14.0, panel_top + 14.0], 0xFFFFFFFF, true);
         event.draw.text(
