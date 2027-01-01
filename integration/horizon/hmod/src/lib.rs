@@ -12,7 +12,6 @@ use horizon_voice_runtime::{VoiceAudioRouter, VoicePlayout};
 use horizon_voice_session::{SessionAction, VoiceSession, VoiceSessionState};
 
 use mod_api::client::widgets::{Button, Outcome, WidgetId, Widgets};
-use mod_api::prelude::{AudioClientHost, NetworkClientHost};
 use mod_api::{
     self, ClientHost, ClientPacketEvent, ClientTickPreEvent, Flow, GuiRenderPostEvent, Hooks,
     InputKeyEvent, KeyAction, MouseButtonPreEvent, RegistrationContext, Registrar,
@@ -365,11 +364,13 @@ impl PlasmoVoiceMod {
         if !voice.udp_confirmed
             && voice.last_probe_ms.is_none_or(|last| timestamp_ms.saturating_sub(last) >= UDP_PROBE_INTERVAL_MS)
         {
-            if let Some((server_host, port, secret)) = voice.session.udp_endpoint() {
-                let probe = ping_datagram(*secret, timestamp_ms, Some((server_host.to_owned(), port)));
+            if let Some((server_host, port, secret)) = voice.session.udp_endpoint()
+                .map(|(host, port, secret)| (host.to_owned(), port, *secret))
+            {
+                let probe = ping_datagram(secret, timestamp_ms, Some((server_host.clone(), port)));
                 match probe.encode() {
                     Ok(bytes) => {
-                        let destination = udp_destination(server_host, port);
+                        let destination = udp_destination(&server_host, port);
                         voice.last_probe_ms = Some(timestamp_ms);
                         if let Err(error) = socket.send_to(&destination, &bytes) {
                             voice.set_error(format!("UDP probe failed: {error:?}"));
