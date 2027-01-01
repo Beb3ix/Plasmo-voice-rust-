@@ -1010,4 +1010,69 @@ mod tests {
         assert_eq!(buffer.pop_next(), PlayoutFrame::Lost);
         assert_eq!(buffer.pop_next(), PlayoutFrame::Ended);
     }
+    #[test]
+    fn timed_jitter_buffer_releases_packets_at_the_configured_deadline() {
+        let mut buffer = JitterBuffer::new(3, 8);
+        assert_eq!(buffer.insert_at(10, vec![10], 100), InsertResult::Inserted);
+        assert_eq!(buffer.insert_at(11, vec![11], 120), InsertResult::Inserted);
+        assert_eq!(buffer.insert_at(12, vec![12], 140), InsertResult::Inserted);
+        assert_eq!(buffer.pop_next_at(159), PlayoutFrame::Waiting);
+        assert_eq!(buffer.pop_next_at(160), PlayoutFrame::Packet(vec![10]));
+        assert_eq!(buffer.pop_next_at(179), PlayoutFrame::Waiting);
+        assert_eq!(buffer.pop_next_at(180), PlayoutFrame::Packet(vec![11]));
+        assert_eq!(buffer.pop_next_at(200), PlayoutFrame::Packet(vec![12]));
+    }
+
+    #[test]
+    fn timed_jitter_buffer_conceals_a_gap_on_twenty_ms_slots() {
+        let mut buffer = JitterBuffer::new(3, 8);
+        buffer.insert_at(1, vec![1], 0);
+        buffer.insert_at(3, vec![3], 40);
+        assert_eq!(buffer.pop_next_at(60), PlayoutFrame::Packet(vec![1]));
+        assert_eq!(buffer.pop_next_at(79), PlayoutFrame::Waiting);
+        assert_eq!(buffer.pop_next_at(80), PlayoutFrame::Lost);
+        assert_eq!(buffer.pop_next_at(99), PlayoutFrame::Waiting);
+        assert_eq!(buffer.pop_next_at(100), PlayoutFrame::Packet(vec![3]));
+    }
+
+    #[test]
+    fn timed_jitter_buffer_reanchors_after_a_stale_hole() {
+        let mut buffer = JitterBuffer::new(3, 8);
+        buffer.insert_at(1, vec![1], 0);
+        buffer.insert_at(3, vec![3], 40);
+        assert_eq!(buffer.pop_next_at(60), PlayoutFrame::Packet(vec![1]));
+        // Missing sequence 2 was due at 80ms; by 110ms the hole is stale.
+        assert_eq!(buffer.pop_next_at(120), PlayoutFrame::Packet(vec![3]));
+    }
+
+    #[test]
+    fn timed_jitter_buffer_caps_plc_bursts_and_skips_to_live_audio() {
+        let mut buffer = JitterBuffer::new(3, 16);
+        buffer.insert_at(1, vec![1], 0);
+        buffer.insert_at(10, vec![10], 0);
+        assert_eq!(buffer.pop_next_at(60), PlayoutFrame::Packet(vec![1]));
+        for now in [80, 100, 120, 140, 160] {
+            assert_eq!(buffer.pop_next_at(now), PlayoutFrame::Lost);
+        }
+        assert_eq!(buffer.pop_next_at(180), PlayoutFrame::Packet(vec![10]));
+    }
+
+    #[test]
+    fn timed_jitter_buffer_discards_packets_older_than_stale_threshold() {
+        let mut buffer = JitterBuffer::new(3, 8);
+        buffer.insert_at(1, vec![1], 0);
+        assert_eq!(buffer.pop_next_at(500), PlayoutFrame::Waiting);
+        assert_eq!(buffer.len(), 0);
+    }
+
+    #[test]
+    fn timed_jitter_buffer_reanchors_after_a_long_arrival_gap() {
+        let mut buffer = JitterBuffer::new(3, 8);
+        buffer.insert_at(1, vec![1], 0);
+        assert_eq!(buffer.pop_next_at(60), PlayoutFrame::Packet(vec![1]));
+        buffer.insert_at(2, vec![2], 200);
+        assert_eq!(buffer.pop_next_at(259), PlayoutFrame::Waiting);
+        assert_eq!(buffer.pop_next_at(260), PlayoutFrame::Packet(vec![2]));
+    }
+
 }
