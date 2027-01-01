@@ -86,6 +86,7 @@ impl std::fmt::Display for AudioError {
             }
             Self::UnsupportedCodec(codec) => write!(f, "unsupported voice source codec: {codec}"),
             Self::MalformedPcmLength(length) => write!(f, "malformed raw PCM payload length: {length} bytes"),
+            Self::InvalidSpatialConfig => f.write_str("invalid spatial audio configuration"),
             Self::Codec(error) => write!(f, "Opus codec: {error}"),
         }
     }
