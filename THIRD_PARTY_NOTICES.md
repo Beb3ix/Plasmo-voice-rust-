@@ -1,9 +1,9 @@
 # Third-party notices
 
-This repository incorporates and adapts code from the **Earshot** project by **selfmonoraque5** (MIT License). The original MIT copyright and permission notice must be retained with redistributed copies or substantial portions of that code.
+This repository contains adaptations of MIT-licensed code originally published in the Earshot project by selfmonoraque5. The original notice is preserved in [licenses/THIRD_PARTY_MIT.txt](licenses/THIRD_PARTY_MIT.txt).
 
-The vendored **opus-rs** implementation in the original source is separately licensed under **BSD-3-Clause**. Its license text is preserved in [COPYING-opus-rs](COPYING-opus-rs).
+The vendored opus-rs implementation is separately licensed under BSD-3-Clause. Its complete notice is preserved in [licenses/COPYING-opus-rs](licenses/COPYING-opus-rs).
 
 These notices are retained for license compliance. They do not change the project identity: the iOS voice client in this repository is developed by **TAD (The Axioma Dev)**, with **Beb3ix** and **Devyko** as project developers.
 
-The iOS port is an ongoing adaptation. Third-party notices are not a claim that the upstream authors developed or endorsed this project.
+The iOS-specific CoreAudio adapter is a TAD implementation. Third-party authors are not represented as developers or endorsers of TAD Voice.
