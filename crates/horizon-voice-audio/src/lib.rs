@@ -27,6 +27,8 @@ pub enum AudioError {
     InvalidSampleRate(u32),
     InvalidPcmLength { expected: usize, actual: usize },
     EncodedFrameTooLarge(usize),
+    UnsupportedCodec(String),
+    MalformedPcmLength(usize),
     Codec(String),
 }
 
@@ -51,6 +53,8 @@ impl std::fmt::Display for AudioError {
                     "encoded voice frame exceeds {MAX_FRAME_BYTES} bytes: {length}"
                 )
             }
+            Self::UnsupportedCodec(codec) => write!(f, "unsupported voice source codec: {codec}"),
+            Self::MalformedPcmLength(length) => write!(f, "malformed raw PCM payload length: {length} bytes"),
             Self::Codec(error) => write!(f, "Opus codec: {error}"),
         }
     }
@@ -151,6 +155,55 @@ impl VoiceDecoder {
         }
         pcm.truncate(decoded_samples);
         Ok(pcm)
+    }
+}
+
+/// Per-source decoder selected from Plasmo Voice SourceInfo metadata.
+/// A missing codec descriptor means signed 16-bit little-endian PCM.
+pub enum VoiceSourceDecoder {
+    Opus(VoiceDecoder),
+    RawPcm { channels: usize },
+}
+
+impl VoiceSourceDecoder {
+    /// codec_name=None selects raw PCM; only Opus is currently supported
+    /// when a codec descriptor is present.
+    pub fn new(channels: u8, codec_name: Option<&str>) -> Result<Self, AudioError> {
+        let channels = validate_channels(channels)?;
+        match codec_name {
+            Some(name) if name.eq_ignore_ascii_case("opus") => {
+                Ok(Self::Opus(VoiceDecoder::new(channels as u8)?))
+            }
+            Some(name) => Err(AudioError::UnsupportedCodec(name.to_owned())),
+            None => Ok(Self::RawPcm { channels }),
+        }
+    }
+
+    pub fn channels(&self) -> u8 {
+        match self {
+            Self::Opus(decoder) => decoder.channels(),
+            Self::RawPcm { channels } => *channels as u8,
+        }
+    }
+
+    /// Decode one 20 ms source frame. None invokes Opus PLC or silence for PCM.
+    pub fn decode_20ms(&mut self, packet: Option<&[u8]>) -> Result<Vec<f32>, AudioError> {
+        match self {
+            Self::Opus(decoder) => decoder.decode_20ms(packet),
+            Self::RawPcm { channels } => match packet {
+                None => Ok(vec![0.0; FRAME_SAMPLES * *channels]),
+                Some(bytes) => {
+                    let samples = bytes.len() / 2;
+                    if bytes.len() % 2 != 0 || samples % *channels != 0 {
+                        return Err(AudioError::MalformedPcmLength(bytes.len()));
+                    }
+                    Ok(bytes
+                        .chunks_exact(2)
+                        .map(|pair| f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 32768.0)
+                        .collect())
+                }
+            },
+        }
     }
 }
 
@@ -504,6 +557,38 @@ mod tests {
                     .mul_add(12_000.0, 0.0) as i16
             })
             .collect()
+    }
+
+    #[test]
+    fn source_decoder_decodes_raw_pcm_and_silences_missing_frames() {
+        let mut mono = VoiceSourceDecoder::new(1, None).unwrap();
+        let decoded = mono.decode_20ms(Some(&[0x00, 0x40, 0x00, 0xC0])).unwrap();
+        assert_eq!(decoded, vec![0.5, -0.5]);
+        assert_eq!(mono.decode_20ms(None).unwrap(), vec![0.0; FRAME_SAMPLES]);
+
+        let mut stereo = VoiceSourceDecoder::new(2, None).unwrap();
+        let decoded = stereo.decode_20ms(Some(&[0x00, 0x20, 0x00, 0xE0])).unwrap();
+        assert_eq!(decoded, vec![0.25, -0.25]);
+        assert!(matches!(
+            stereo.decode_20ms(Some(&[0x01])),
+            Err(AudioError::MalformedPcmLength(1))
+        ));
+        assert!(matches!(
+            stereo.decode_20ms(Some(&[0x01, 0x00])),
+            Err(AudioError::MalformedPcmLength(2))
+        ));
+    }
+
+    #[test]
+    fn source_decoder_selects_opus_and_rejects_unknown_codecs() {
+        let mut opus = VoiceSourceDecoder::new(1, Some("OpUs")).unwrap();
+        let mut encoder = VoiceEncoder::new(1).unwrap();
+        let packet = encoder.encode_20ms(&vec![0; FRAME_SAMPLES]).unwrap();
+        assert_eq!(opus.decode_20ms(Some(&packet)).unwrap().len(), FRAME_SAMPLES);
+        assert!(matches!(
+            VoiceSourceDecoder::new(1, Some("speex")),
+            Err(AudioError::UnsupportedCodec(ref codec)) if codec == "speex"
+        ));
     }
 
     #[test]
