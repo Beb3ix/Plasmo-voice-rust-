@@ -29,15 +29,19 @@ impl VoiceAudio {
   let output_device=host.default_output_device().ok_or(VoiceAudioError::NoOutputDevice)?;
   let input_supported=input_device.default_input_config().map_err(|e|VoiceAudioError::Device(e.to_string()))?;
   let output_supported=output_device.default_output_config().map_err(|e|VoiceAudioError::Device(e.to_string()))?;
-  let input_format=AudioFormat{sample_rate:input_supported.sample_rate().0,channels:input_supported.channels()};
+  let device_input_channels=usize::from(input_supported.channels());
+  if device_input_channels==0{return Err(VoiceAudioError::Device("iOS returned a zero-channel microphone format".into()));}
+  if !(1..=2).contains(&output_supported.channels()){return Err(VoiceAudioError::Device("iOS voice output currently supports mono/stereo routes only".into()));}
+  // Earshot capture downmixes all device input layouts to mono before resampling.
+  let input_format=AudioFormat{sample_rate:input_supported.sample_rate().0,channels:1};
   let output_format=AudioFormat{sample_rate:output_supported.sample_rate().0,channels:output_supported.channels()};
   if input_format.sample_rate==0||input_format.channels==0||output_format.sample_rate==0||output_format.channels==0{return Err(VoiceAudioError::Device("iOS returned an invalid audio format".into()));}
-  let (capture_writer,capture)=ring::bounded(input_format.sample_rate as usize*input_format.channels as usize/QUEUE_DIVISOR);
+  let (capture_writer,capture)=ring::bounded(input_format.sample_rate as usize/QUEUE_DIVISOR);
   let input=match input_supported.sample_format(){
-   SampleFormat::F32=>build_input::<f32>(&input_device,&input_supported.config(),capture_writer),
-   SampleFormat::I16=>build_input::<i16>(&input_device,&input_supported.config(),capture_writer),
-   SampleFormat::U16=>build_input::<u16>(&input_device,&input_supported.config(),capture_writer),
-   SampleFormat::I32=>build_input::<i32>(&input_device,&input_supported.config(),capture_writer),
+   SampleFormat::F32=>build_input::<f32>(&input_device,&input_supported.config(),capture_writer,device_input_channels),
+   SampleFormat::I16=>build_input::<i16>(&input_device,&input_supported.config(),capture_writer,device_input_channels),
+   SampleFormat::U16=>build_input::<u16>(&input_device,&input_supported.config(),capture_writer,device_input_channels),
+   SampleFormat::I32=>build_input::<i32>(&input_device,&input_supported.config(),capture_writer,device_input_channels),
    other=>return Err(VoiceAudioError::UnsupportedInputFormat(other))
   }.map_err(VoiceAudioError::Stream)?;
   // Playback owns a distinct SPSC queue and callback endpoint.
@@ -63,9 +67,9 @@ impl VoiceAudio {
  pub fn is_open(&self)->bool{let _=(&self.input,&self.output);true}
 }
 
-fn build_input<T>(device:&cpal::Device,config:&cpal::StreamConfig,mut writer:Producer)->Result<Stream,String>
+fn build_input<T>(device:&cpal::Device,config:&cpal::StreamConfig,mut writer:Producer,input_channels:usize)->Result<Stream,String>
 where T:SizedSample+Sample, f32:FromSample<T> {
- device.build_input_stream(config,move|data:&[T],_|{let _=writer.push_converted(data,|sample|f32::from_sample_(sample));},|e|eprintln!("TAD Voice iOS microphone error: {e}"),None).map_err(|e|e.to_string())
+ device.build_input_stream(config,move|data:&[T],_|{let _=writer.push_interleaved_mono(data,input_channels,|sample|f32::from_sample_(sample));},|e|eprintln!("TAD Voice iOS microphone error: {e}"),None).map_err(|e|e.to_string())
 }
 fn build_output<T>(device:&cpal::Device,config:&cpal::StreamConfig,mut reader:Consumer)->Result<Stream,String>
 where T:SizedSample+Sample+FromSample<f32> {

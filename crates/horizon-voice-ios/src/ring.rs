@@ -19,6 +19,21 @@ impl Producer {
  pub fn request_clear(&self){self.inner.flush.fetch_add(1,Ordering::Release);}
  pub fn push(&mut self,samples:&[f32])->usize{self.push_converted(samples,|sample|sample)}
  /// Convert and push directly into the ring without an intermediate allocation.
+ pub fn push_interleaved_mono<T:Copy>(&mut self,samples:&[T],input_channels:usize,mut convert:impl FnMut(T)->f32)->usize{
+  if input_channels==0{return 0;}
+  let frames=samples.len()/input_channels;
+  let head=self.inner.head.load(Ordering::Relaxed);let tail=self.inner.tail.load(Ordering::Acquire);
+  let available=self.inner.slots.len().saturating_sub(head.wrapping_sub(tail));
+  let count=frames.min(available);
+  for frame_index in 0..count{
+   let frame=&samples[frame_index*input_channels..(frame_index+1)*input_channels];
+   let value=frame.iter().copied().map(&mut convert).sum::<f32>()/input_channels as f32;
+   let value=if value.is_finite(){value.clamp(-1.0,1.0)}else{0.0};
+   // SAFETY: this unique producer owns each slot until head is published.
+   unsafe{*self.inner.slots[head.wrapping_add(frame_index)&self.inner.mask].get()=value;}
+  }
+  self.inner.head.store(head.wrapping_add(count),Ordering::Release);count
+ }
  pub fn push_converted<T:Copy>(&mut self,samples:&[T],mut convert:impl FnMut(T)->f32)->usize{
   let head=self.inner.head.load(Ordering::Relaxed);let tail=self.inner.tail.load(Ordering::Acquire);
   let count=samples.len().min(self.inner.slots.len().saturating_sub(head.wrapping_sub(tail)));
@@ -51,6 +66,12 @@ impl Consumer {
 }
 #[cfg(test)] mod tests{
  use super::*;
+ #[test]fn downmixes_multichannel_frames_directly_into_mono_ring(){
+  let(mut p,mut c)=bounded(8);let input=[0.3f32,0.6,0.9,-1.0,0.0,1.0];
+  assert_eq!(p.push_interleaved_mono(&input,3,|sample|sample),2);
+  let mut output=[0.0;2];assert_eq!(c.pop(&mut output),2);
+  assert!((output[0]-0.6).abs()<1e-6);assert!(output[1].abs()<1e-6);
+ }
  #[test]fn preserves_order_and_drops_new_samples_when_full(){let(mut p,mut c)=bounded(4);assert_eq!(p.push(&[0.1,0.2,0.3,0.4,0.5]),4);let mut a=[0.0;2];assert_eq!(c.pop(&mut a),2);assert_eq!(a,[0.1,0.2]);assert_eq!(p.push(&[0.5,0.6]),2);let mut b=[0.0;4];assert_eq!(c.pop(&mut b),4);assert_eq!(b,[0.3,0.4,0.5,0.6]);}
  #[test]fn sanitizes_samples(){let(mut p,mut c)=bounded(4);p.push(&[f32::NAN,f32::INFINITY,-2.0,0.5]);let mut o=[0.0;4];assert_eq!(c.pop(&mut o),4);assert_eq!(o,[0.0,0.0,-1.0,0.5]);}
  #[test]fn clear_discards_queued_samples(){let(mut p,mut c)=bounded(8);p.push(&[0.1,0.2,0.3]);c.clear();assert!(c.is_empty());}
