@@ -993,7 +993,7 @@ mod tests {
     #[test]
     fn capture_encoder_downmixes_when_server_activation_is_mono_only() {
         let mut capture = VoiceCaptureEncoder::new_with_channels(48_000, 2, 1).unwrap();
-        let stereo = (0..FRAME_SAMPLES)
+        let stereo = (0..=FRAME_SAMPLES)
             .flat_map(|_| [0.5f32, -0.5f32])
             .collect::<Vec<_>>();
         let packets = capture.encode_ready_frames(&stereo).unwrap();
@@ -1009,7 +1009,7 @@ mod tests {
     #[test]
     fn capture_encoder_can_duplicate_mono_for_stereo_activation() {
         let mut capture = VoiceCaptureEncoder::new_with_channels(48_000, 1, 2).unwrap();
-        let mono = vec![0.25f32; FRAME_SAMPLES];
+        let mono = vec![0.25f32; FRAME_SAMPLES + 1];
         let packets = capture.encode_ready_frames(&mono).unwrap();
         assert_eq!(capture.channels(), 2);
         assert_eq!(packets.len(), 1);
