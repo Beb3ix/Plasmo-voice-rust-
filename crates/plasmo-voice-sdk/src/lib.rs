@@ -162,7 +162,7 @@ pub struct VoicePlayer {
 }
 
 /// Data required to render the same Voice panel on desktop and mobile.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct VoiceUiState {
     pub connection: VoiceConnectionState,
     pub settings: VoiceSettings,
@@ -173,10 +173,23 @@ pub struct VoiceUiState {
     pub input_level_dbfs: f32,
     pub noise_floor_dbfs: Option<f32>,
     pub transmitting: bool,
-    pub input_level_dbfs: f32,
-    pub noise_floor_dbfs: Option<f32>,
-    pub transmitting: bool,
     pub last_error: Option<String>,
+}
+
+impl Default for VoiceUiState {
+    fn default() -> Self {
+        Self {
+            connection: VoiceConnectionState::default(),
+            settings: VoiceSettings::default(),
+            players: Vec::new(),
+            available_input_devices: Vec::new(),
+            available_output_devices: Vec::new(),
+            input_level_dbfs: -127.0,
+            noise_floor_dbfs: None,
+            transmitting: false,
+            last_error: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -263,6 +276,26 @@ mod tests {
         assert_eq!(settings.validate(), Err(SettingsError::InvalidVoiceActivationThreshold));
         let settings = VoiceSettings { voice_activation_threshold_dbfs: Some(2.0), ..VoiceSettings::default() };
         assert_eq!(settings.validate(), Err(SettingsError::InvalidVoiceActivationThreshold));
+    }
+
+
+    #[test]
+    fn settings_apply_audio_processing_preferences_to_capture_pipeline() {
+        let mut settings = VoiceSettings::default();
+        settings.voice_activation_threshold_dbfs = Some(-42.0);
+        settings.noise_suppression = false;
+        let mut pipeline = VoiceCapturePipeline::new(48_000, 1, 1).unwrap();
+        settings.apply_capture_preferences(&mut pipeline).unwrap();
+        assert_eq!(pipeline.voice_activation_threshold_dbfs(), Some(-42.0));
+        assert_eq!(pipeline.noise_floor_dbfs(), None);
+    }
+
+    #[test]
+    fn default_ui_state_starts_with_a_silent_input_meter() {
+        let state = VoiceUiState::default();
+        assert_eq!(state.input_level_dbfs, -127.0);
+        assert_eq!(state.noise_floor_dbfs, None);
+        assert!(!state.transmitting);
     }
 
     #[test]
