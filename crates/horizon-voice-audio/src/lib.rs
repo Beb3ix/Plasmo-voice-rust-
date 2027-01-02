@@ -4,7 +4,7 @@
 //! server format can select another supported rate; this crate deliberately
 //! does not own microphone or speaker devices.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use opus_rs::{Application, OpusDecoder, OpusEncoder};
 
@@ -294,13 +294,21 @@ impl VoiceSourceDecoder {
     }
 }
 
-/// Stateful linear PCM resampler feeding a negotiated Opus clock.
+/// Stateful output-driven PCM resampler feeding a negotiated Opus clock.
+///
+/// This follows Earshot's streaming linear interpolator: it holds a two-sample
+/// window and carries fractional phase across callback boundaries. The next
+/// source sample is retained as look-ahead rather than clamping interpolation
+/// to the last sample of each callback, preventing periodic boundary repeats.
 pub struct PcmResampler {
     input_rate: u32,
     output_rate: u32,
     channels: usize,
+    step: f64,
     phase: f64,
-    pending: Vec<f32>,
+    previous: Option<[f32; 2]>,
+    next: Option<[f32; 2]>,
+    pending: VecDeque<[f32; 2]>,
 }
 
 impl PcmResampler {
@@ -308,11 +316,7 @@ impl PcmResampler {
         Self::new_with_output_rate(input_rate, SAMPLE_RATE, channels)
     }
 
-    pub fn new_with_output_rate(
-        input_rate: u32,
-        output_rate: u32,
-        channels: u8,
-    ) -> Result<Self, AudioError> {
+    pub fn new_with_output_rate(input_rate: u32, output_rate: u32, channels: u8) -> Result<Self, AudioError> {
         let channels = validate_channels(channels)?;
         if !(8_000..=192_000).contains(&input_rate) {
             return Err(AudioError::InvalidSampleRate(input_rate));
@@ -321,17 +325,15 @@ impl PcmResampler {
             return Err(AudioError::InvalidSampleRate(output_rate));
         }
         Ok(Self {
-            input_rate,
-            output_rate,
-            channels,
-            phase: 0.0,
-            pending: Vec::new(),
+            input_rate, output_rate, channels,
+            step: f64::from(input_rate) / f64::from(output_rate),
+            phase: 0.0, previous: None, next: None,
+            pending: VecDeque::new(),
         })
     }
 
-    /// Convert interleaved input PCM to the negotiated output sample rate, preserving
-    /// mono/stereo layout. One input sample of look-ahead is retained for
-    /// linear interpolation across callback boundaries.
+    /// Convert an arbitrary interleaved input chunk. One source sample is retained
+    /// as look-ahead so interpolation remains continuous across callback boundaries.
     pub fn process(&mut self, input: &[f32]) -> Result<Vec<f32>, AudioError> {
         if input.len() % self.channels != 0 {
             return Err(AudioError::InvalidPcmLength {
@@ -342,39 +344,41 @@ impl PcmResampler {
         if input.iter().any(|sample| !sample.is_finite()) {
             return Err(AudioError::Codec("non-finite microphone sample".into()));
         }
-        self.pending.extend_from_slice(input);
-        let frames = self.pending.len() / self.channels;
-        if frames < 2 {
-            return Ok(Vec::new());
+        for frame in input.chunks_exact(self.channels) {
+            self.pending.push_back([frame[0], if self.channels == 2 { frame[1] } else { 0.0 }]);
         }
 
-        let step = f64::from(self.input_rate) / f64::from(self.output_rate);
-        let estimated = ((frames as f64 - self.phase) / step).ceil() as usize;
-        let mut output = Vec::with_capacity(estimated * self.channels);
-        while self.phase < frames as f64 {
-            let index = self.phase.floor() as usize;
-            let next_index = (index + 1).min(frames - 1);
-            let fraction = (self.phase - index as f64) as f32;
-            for channel in 0..self.channels {
-                let first = self.pending[index * self.channels + channel];
-                let next = self.pending[next_index * self.channels + channel];
-                output.push(first * (1.0 - fraction) + next * fraction);
-            }
-            self.phase += step;
-        }
-
-        let consumed = (self.phase.floor() as usize).min(frames);
-        if consumed > 0 {
-            self.pending.drain(..consumed * self.channels);
-            self.phase -= consumed as f64;
+        let available = self.pending.len()
+            + usize::from(self.previous.is_some())
+            + usize::from(self.next.is_some());
+        let capacity = ((available as f64 / self.step).ceil() as usize)
+            .saturating_add(2).saturating_mul(self.channels);
+        let mut output = Vec::with_capacity(capacity);
+        while let Some(frame) = self.next_output_frame() {
+            output.push(frame[0]);
+            if self.channels == 2 { output.push(frame[1]); }
         }
         Ok(output)
     }
 
-    pub fn channels(&self) -> u8 {
-        self.channels as u8
+    fn next_output_frame(&mut self) -> Option<[f32; 2]> {
+        if self.previous.is_none() { self.previous = self.pending.pop_front(); }
+        if self.next.is_none() { self.next = self.pending.pop_front(); }
+        while self.phase >= 1.0 {
+            let incoming = self.pending.pop_front()?;
+            self.previous = self.next;
+            self.next = Some(incoming);
+            self.phase -= 1.0;
+        }
+        let a = self.previous?;
+        let b = self.next?;
+        let t = self.phase as f32;
+        let output = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        self.phase += self.step;
+        Some(output)
     }
 
+    pub fn channels(&self) -> u8 { self.channels as u8 }
     pub fn input_rate(&self) -> u32 { self.input_rate }
     pub fn output_rate(&self) -> u32 { self.output_rate }
 }
@@ -950,23 +954,29 @@ mod tests {
     #[test]
     fn resamples_44100_hz_mono_into_complete_20ms_opus_frames() {
         let mut capture = VoiceCaptureEncoder::new(44_100, 1).unwrap();
-        let tone = |frames: usize| {
-            (0..frames)
+        let tone = |start: usize, frames: usize| {
+            (start..start + frames)
                 .map(|index| {
                     let t = index as f32 / 44_100.0;
                     (std::f32::consts::TAU * 440.0 * t).sin() * 0.5
                 })
                 .collect::<Vec<_>>()
         };
-        let mut encoded = capture.encode_ready_frames(&tone(882)).unwrap();
+        // Include the next callback's first sample for streaming interpolation look-ahead.
+        let mut encoded = capture.encode_ready_frames(&tone(0, 883)).unwrap();
         assert_eq!(encoded.len(), 1);
-        encoded.extend(capture.encode_ready_frames(&tone(882)).unwrap());
+        encoded.extend(capture.encode_ready_frames(&tone(883, 882)).unwrap());
         assert_eq!(encoded.len(), 2);
-        assert!(
-            encoded
-                .iter()
-                .all(|packet| !packet.is_empty() && packet.len() <= MAX_FRAME_BYTES)
-        );
+        assert!(encoded.iter().all(|packet| !packet.is_empty() && packet.len() <= MAX_FRAME_BYTES));
+    }
+
+
+    #[test]
+    fn streaming_resampler_preserves_continuity_across_chunks() {
+        let mut resampler = PcmResampler::new_with_output_rate(48_000, 48_000, 1).unwrap();
+        assert_eq!(resampler.process(&[0.0, 1.0]).unwrap(), vec![0.0]);
+        assert_eq!(resampler.process(&[2.0, 3.0]).unwrap(), vec![1.0, 2.0]);
+        assert_eq!(resampler.process(&[4.0]).unwrap(), vec![3.0]);
     }
 
     #[test]
