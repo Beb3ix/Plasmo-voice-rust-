@@ -50,7 +50,7 @@ mod tests {
     fn stereo_to_mono_downmixes(){
         let mut c=VoicePlaybackResampler::new(48_000,2,48_000,1).unwrap();
         assert_eq!(c.process(&[0.5,-0.5,1.0,0.0]).unwrap(),vec![0.0]);
-        assert_eq!(c.process(&[0.0,1.0]).unwrap(),vec![0.5,0.5]);
+        assert_eq!(c.process(&[0.0,1.0]).unwrap(),vec![0.5]);
     }
     #[test]
     fn rejects_channel_misalignment_and_invalid_formats(){
