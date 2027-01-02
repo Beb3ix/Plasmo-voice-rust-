@@ -643,6 +643,32 @@ impl VoiceTransmitGate {
     }
 }
 
+/// Stateful push-to-talk controller supporting hold and tap-to-toggle modes.
+/// The host must call release() on chat/menu open, world leave, app suspension,
+/// touch cancellation and disconnect so an interrupted press never stays latched.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PushToTalkController {
+    toggle: bool,
+    on: bool,
+}
+
+impl PushToTalkController {
+    pub fn new(toggle: bool) -> Self { Self { toggle, on: false } }
+    pub fn set_toggle(&mut self, toggle: bool) {
+        self.toggle = toggle;
+        self.on = false;
+    }
+    pub fn key(&mut self, pressed: bool, playing: bool) {
+        if self.toggle {
+            if pressed && playing { self.on = !self.on; }
+        } else {
+            self.on = pressed && playing;
+        }
+    }
+    pub fn release(&mut self) { self.on = false; }
+    pub fn is_on(&self) -> bool { self.on }
+}
+
 /// Errors from microphone PCM framing and UDP transmission.
 #[derive(Debug)]
 pub enum CapturePipelineError {
@@ -727,6 +753,10 @@ impl VoiceCapturePipeline {
     }
 
     pub fn input_level_dbfs(&self) -> f32 { self.encoder.input_level_dbfs() }
+
+    pub fn set_microphone_gain(&mut self, gain: f32) -> Result<(), CapturePipelineError> {
+        self.encoder.set_microphone_gain(gain).map_err(Into::into)
+    }
 
     pub fn channels(&self) -> u8 { self.encoder.channels() }
     pub fn sample_rate(&self) -> u32 { self.encoder.sample_rate() }
@@ -1378,6 +1408,30 @@ mod tests {
         // Sequence numbers are committed only after a successful UDP send.
         assert_eq!(capture.next_sequence(), 1);
         assert!(capture.end_payload(&[0x22; 16], 32).is_none());
+    }
+
+
+    #[test]
+    fn push_to_talk_controller_supports_hold_and_toggle_modes() {
+        let mut hold = PushToTalkController::new(false);
+        hold.key(true, true);
+        assert!(hold.is_on());
+        hold.key(false, true);
+        assert!(!hold.is_on());
+        hold.key(true, false);
+        assert!(!hold.is_on());
+
+        let mut toggle = PushToTalkController::new(true);
+        toggle.key(true, true);
+        toggle.key(false, true);
+        assert!(toggle.is_on());
+        toggle.key(true, true);
+        assert!(!toggle.is_on());
+        toggle.key(true, false);
+        assert!(!toggle.is_on());
+        toggle.key(true, true);
+        toggle.release();
+        assert!(!toggle.is_on());
     }
 
     #[test]
