@@ -157,3 +157,12 @@ This is the first UI slice, not the finished settings page. Push-to-talk, mute/d
 - Added full ConfigPacket decoding and tests for source lines, activation settings, permission maps, PlayerIconConfig and legacy configs without the icon extension.
 - The standalone workspace CI checks run `cargo test --workspace` and Clippy. The integration snapshot is not part of that workspace and is not compiled by those checks.
 - No physical iPhone build or Paper + Plasmo Voice 2.2.1 interoperability run has been completed.
+
+## Protocol conformance note — audio sequence numbering
+
+Plasmo Voice audio sequence numbers are 1-based within each activation. The
+capture pipeline now initializes the first PlayerAudio sequence to 1 and emits
+PlayerAudioEnd with the final successfully sent sequence (next_sequence - 1).
+This is tested in the runtime capture pipeline. A host must create/reset the
+capture pipeline for each new activation; do not carry its sequence counter over
+to a different activation.

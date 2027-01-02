@@ -9,6 +9,8 @@ and `horizon_voice_ios::bridge`. The CoreAudio device layer is compiled only for
 - Opens the current default iOS input and output devices through CPAL/CoreAudio.
 - Accepts the same common sample formats used by Earshot's CPAL adapter:
   `F32`, `I16`, `U16` and `I32`.
+- Downmixes any interleaved microphone channel layout to mono in the SPSC
+  callback before the portable capture pipeline resamples and encodes it.
 - Converts samples directly inside bounded ring operations; the real-time callbacks
   do not allocate temporary PCM buffers or acquire a mutex.
 - Uses one producer/consumer pair per direction. Producer overflow drops incoming
