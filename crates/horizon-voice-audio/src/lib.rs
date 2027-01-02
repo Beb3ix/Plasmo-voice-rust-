@@ -400,6 +400,7 @@ pub struct VoiceCaptureEncoder {
     noise_suppressor: Option<NoiseSuppressor>,
     voice_activation: Option<VoiceActivation>,
     last_input_level_dbfs: f32,
+    microphone_gain: f32,
 }
 
 impl VoiceCaptureEncoder {
@@ -436,6 +437,7 @@ impl VoiceCaptureEncoder {
                 .map_err(|error| AudioError::Codec(error.to_owned()))?),
             voice_activation: None,
             last_input_level_dbfs: -127.0,
+            microphone_gain: 1.0,
         })
     }
 
@@ -470,6 +472,16 @@ impl VoiceCaptureEncoder {
 
     pub fn input_level_dbfs(&self) -> f32 { self.last_input_level_dbfs }
 
+    pub fn set_microphone_gain(&mut self, gain: f32) -> Result<(), AudioError> {
+        if !gain.is_finite() || !(0.0..=2.0).contains(&gain) {
+            return Err(AudioError::Codec("microphone gain must be finite and between 0 and 2".into()));
+        }
+        self.microphone_gain = gain;
+        Ok(())
+    }
+
+    pub fn microphone_gain(&self) -> f32 { self.microphone_gain }
+
     /// Feed arbitrary input callback chunks. Returns zero or more complete
     /// encrypted-ready Opus payloads; packet encryption is applied by the UDP layer.
     pub fn encode_ready_frames(&mut self, input: &[f32]) -> Result<Vec<Vec<u8>>, AudioError> {
@@ -485,7 +497,8 @@ impl VoiceCaptureEncoder {
                 .collect::<Vec<_>>(),
             _ => resampled,
         };
-        self.pending.extend(adapted.into_iter().map(|sample| sample.clamp(-1.0, 1.0)));
+        let gain = self.microphone_gain;
+        self.pending.extend(adapted.into_iter().map(|sample| (sample * gain).clamp(-1.0, 1.0)));
 
         let frame_len = self.encoder.frame_samples() * self.channels;
         let mut frames = Vec::new();
