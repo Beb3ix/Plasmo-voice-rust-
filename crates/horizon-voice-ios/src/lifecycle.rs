@@ -362,10 +362,10 @@ mod tests {
         start_to_open(&mut lifecycle);
         lifecycle.on_interruption_began();
         assert!(lifecycle.on_interruption_ended(false).is_empty());
-        assert!(lifecycle.retry().is_empty());
+        assert_eq!(lifecycle.retry(), vec![Action::ActivateAudioSession]);
         assert_eq!(
-            lifecycle.start(Permission::Granted),
-            vec![Action::ActivateAudioSession]
+            lifecycle.on_session_activation_result(true),
+            vec![Action::OpenStreams]
         );
     }
 
@@ -420,20 +420,25 @@ mod tests {
     }
 
     #[test]
-    fn stop_cancels_pending_start_and_stale_open_is_torn_down() {
+    fn stop_does_not_reopen_after_late_activation_until_restarted() {
         let mut lifecycle = AudioLifecycleController::new(false);
         assert_eq!(
             lifecycle.start(Permission::Granted),
             vec![Action::ActivateAudioSession]
         );
-        lifecycle.stop();
+        assert!(lifecycle.stop().is_empty());
         assert!(lifecycle.on_session_activation_result(true).is_empty());
-        assert!(lifecycle.start(Permission::Granted).contains(&Action::OpenStreams));
+        assert!(!lifecycle.streams_open());
         assert_eq!(
-            lifecycle.on_streams_opened(true),
+            lifecycle.start(Permission::Granted),
+            vec![Action::OpenStreams]
+        );
+        assert!(lifecycle.on_streams_opened(true).is_empty());
+        assert!(lifecycle.streams_open());
+        assert_eq!(
+            lifecycle.stop(),
             vec![Action::StopStreams, Action::ClearPlayback]
         );
-        assert!(!lifecycle.streams_open());
     }
 
     #[test]
