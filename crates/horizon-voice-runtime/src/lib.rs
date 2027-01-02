@@ -701,7 +701,8 @@ impl VoiceCapturePipeline {
                 output_channels,
                 format,
             )?,
-            next_sequence: 0,
+            // Plasmo Voice sequence numbers are 1-based for each activation.
+            next_sequence: 1,
         })
     }
 
@@ -790,7 +791,7 @@ impl VoiceCapturePipeline {
 
     /// Build the TCP PlayerAudioEnd packet to send after stopping capture.
     pub fn end_payload(&self, activation_id: &[u8; 16], distance: i16) -> Option<Vec<u8>> {
-        if self.next_sequence == 0 {
+        if self.next_sequence == 1 {
             return None;
         }
         Some(ControlPacket::encode_player_audio_end(
@@ -1353,7 +1354,7 @@ mod tests {
         assert_eq!(frames.len(), 2);
         assert!(frames.iter().all(|packet| !packet.is_empty()));
         // Sequence numbers are committed only after a successful UDP send.
-        assert_eq!(capture.next_sequence(), 0);
+        assert_eq!(capture.next_sequence(), 1);
         assert!(capture.end_payload(&[0x22; 16], 32).is_none());
     }
 
