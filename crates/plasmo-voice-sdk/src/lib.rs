@@ -286,7 +286,6 @@ mod tests {
         assert!(!settings.push_to_talk_toggle);
         assert!(settings.push_to_talk);
         assert_eq!(settings.voice_activation_threshold_dbfs, Some(-45.0));
-        assert_eq!(settings.voice_activation_threshold_dbfs, None);
         assert_eq!(settings.voice_activation_hold_frames, 15);
         assert!(settings.validate().is_ok());
     }
@@ -320,6 +319,7 @@ mod tests {
     #[test]
     fn settings_apply_audio_processing_preferences_to_capture_pipeline() {
         let mut settings = VoiceSettings::default();
+        settings.push_to_talk = false;
         settings.voice_activation_threshold_dbfs = Some(-42.0);
         settings.noise_suppression = false;
         let mut pipeline = VoiceCapturePipeline::new(48_000, 1, 1).unwrap();
