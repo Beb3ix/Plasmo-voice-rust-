@@ -15,6 +15,13 @@ and `horizon_voice_ios::bridge`. The CoreAudio device layer is compiled only for
   do not allocate temporary PCM buffers or acquire a mutex.
 - Uses one producer/consumer pair per direction. Producer overflow drops incoming
   samples; output underruns are filled with the sample format's silence value.
+- SPSC ownership is strict: the capture callback is the sole capture producer and
+  the voice worker is its sole consumer; the playback worker is the sole playback
+  producer and the output callback is its sole consumer. Do not clone either endpoint
+  or call it concurrently from multiple threads.
+- A playback clear is a generation request. The consumer applies it at the next
+  callback boundary; samples already queued at that boundary are discarded. A clear
+  racing with another clear remains pending for the next consumer pass.
 - Caps each queue near 250 ms (the ring rounds its capacity to a power of two).
 - Playback clear is requested atomically by the runtime and applied by the output
   callback, preserving single-consumer ownership.
