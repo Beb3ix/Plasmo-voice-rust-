@@ -44,6 +44,8 @@ This repository targets **iOS only**. The supported integration targets are Voxe
 - `docs/host-integration.md` — low-level host adapter contract for control packets, UDP polling, source metadata, playout and microphone PCM.
 - `docs/ios-audio-adapter.md` — iOS CoreAudio capture/playback adapter, startup order and current limitations.
 - `docs/launcher-integration.md` — iOS-only integration architecture for Voxel and Horizon iOS.
+- `docs/voxel-handoff.md` — engineering handoff and acceptance checklist for Voxel iOS.
+- `docs/ownership-and-provenance.md` and `COPYRIGHT.md` — TAD attribution, source integrity and downstream reuse terms.
 - `docs/horizon-adapter.md` — migration plan from the reference Horizon snapshot to the portable runtime and mixer.
 - `integration/horizon/crates/horizon-client` — reference-only direct engine overlay with legacy Plasmo TCP/UDP, CPAL capture/playback and touch HUD; its migration to the portable runtime is incomplete and root CI does not compile it.
 - `docs/` — protocol, platform and integration notes.
