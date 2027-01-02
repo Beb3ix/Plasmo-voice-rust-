@@ -13,7 +13,7 @@ pub use horizon_voice_udp as udp;
 pub use horizon_voice_audio::{SpatialAudioConfig, SpatialAudioMixer, SpatialPosition};
 
 pub use horizon_voice_runtime::{
-    DecodedVoiceFrame, SelfSourceStatus, VoiceAudioRouter, VoiceCapturePipeline,
+    DecodedVoiceFrame, PushToTalkController, SelfSourceStatus, VoiceAudioRouter, VoiceCapturePipeline,
     VoicePlayout, VoiceRuntime, VoiceTransmitGate,
 };
 pub use horizon_voice_session::{SessionAction, SessionError, VoiceSession, VoiceSessionState};
@@ -35,6 +35,8 @@ pub struct VoiceSettings {
     pub microphone_muted: bool,
     pub deafened: bool,
     pub push_to_talk: bool,
+    /// Toggle mode switches transmission on/off per press instead of holding.
+    pub push_to_talk_toggle: bool,
     /// Voice activation threshold in dBFS; None selects push-to-talk/manual gating.
     pub voice_activation_threshold_dbfs: Option<f32>,
     /// Frames retained after speech falls below threshold (20 ms per frame).
@@ -61,6 +63,7 @@ impl Default for VoiceSettings {
             microphone_muted: false,
             deafened: false,
             push_to_talk: false,
+            push_to_talk_toggle: false,
             voice_activation_threshold_dbfs: None,
             voice_activation_hold_frames: 15,
             noise_suppression: true,
@@ -102,6 +105,7 @@ impl VoiceSettings {
     ) -> Result<(), String> {
         self.validate().map_err(|error| error.to_string())?;
         pipeline.set_noise_suppression(self.noise_suppression);
+        pipeline.set_microphone_gain(self.microphone_gain).map_err(|error| error.to_string())?;
         pipeline.set_voice_activation(
             self.voice_activation_threshold_dbfs,
             self.voice_activation_hold_frames,
@@ -206,6 +210,7 @@ pub enum VoiceUiAction {
     SetMicrophoneMuted(bool),
     SetDeafened(bool),
     SetPushToTalk(bool),
+    SetPushToTalkToggle(bool),
     SetVoiceActivationThreshold(Option<f32>),
     SetVoiceActivationHoldFrames(u32),
     SetNoiseSuppression(bool),
@@ -265,6 +270,7 @@ mod tests {
     fn voice_activation_and_noise_suppression_defaults_are_valid() {
         let settings = VoiceSettings::default();
         assert!(settings.noise_suppression);
+        assert!(!settings.push_to_talk_toggle);
         assert_eq!(settings.voice_activation_threshold_dbfs, None);
         assert_eq!(settings.voice_activation_hold_frames, 15);
         assert!(settings.validate().is_ok());
@@ -288,6 +294,16 @@ mod tests {
         settings.apply_capture_preferences(&mut pipeline).unwrap();
         assert_eq!(pipeline.voice_activation_threshold_dbfs(), Some(-42.0));
         assert_eq!(pipeline.noise_floor_dbfs(), None);
+    }
+
+
+    #[test]
+    fn capture_preferences_apply_microphone_gain() {
+        let mut settings = VoiceSettings::default();
+        settings.microphone_gain = 1.5;
+        let mut pipeline = VoiceCapturePipeline::new(48_000, 1, 1).unwrap();
+        settings.apply_capture_preferences(&mut pipeline).unwrap();
+        assert_eq!(pipeline.microphone_gain(), 1.5);
     }
 
     #[test]

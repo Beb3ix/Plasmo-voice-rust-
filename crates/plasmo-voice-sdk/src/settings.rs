@@ -24,6 +24,7 @@ pub fn apply_settings_action(
         VoiceUiAction::SetMicrophoneMuted(value) => next.microphone_muted = *value,
         VoiceUiAction::SetDeafened(value) => next.deafened = *value,
         VoiceUiAction::SetPushToTalk(value) => next.push_to_talk = *value,
+        VoiceUiAction::SetPushToTalkToggle(value) => next.push_to_talk_toggle = *value,
         VoiceUiAction::SetVoiceActivationThreshold(value) => next.voice_activation_threshold_dbfs = *value,
         VoiceUiAction::SetVoiceActivationHoldFrames(value) => next.voice_activation_hold_frames = *value,
         VoiceUiAction::SetNoiseSuppression(value) => next.noise_suppression = *value,
