@@ -64,3 +64,19 @@ it until SourceAudioEnd, source removal, negotiated sample-rate change, or iOS
 output-route change. Do not share a resampler across sources. On route changes,
 recreate the converter using the new VoiceAudio::output_format() and clear the
 playback ring so samples encoded for the old route do not leak into the new one.
+
+
+## Capture activation lifecycle and VAD
+
+The capture pipeline starts Plasmo sequence numbering at 1. When PTT is released
+or `VoiceCapturePipeline::voice_end_pending()` reports that voice activation has
+ended a phrase, the host must call `finish_activation(activation_id, distance)`
+and queue the returned PlayerAudioEnd body on the normal Minecraft TCP control
+channel. This method resets the sequence counter to 1 for the next activation.
+Generate a fresh activation ID for each activation. Do not reuse a previous ID.
+
+When PTT is enabled, apply settings with `VoiceSettings::configure_transmit_gate`
+and keep the gate closed until the PTT controller reports a valid press. When PTT
+is disabled, `apply_capture_preferences` enables the configured VAD threshold
+and hold duration. Voice activation never replaces the transmit gate: mute,
+global voice disable and app/world lifecycle must still close it immediately.
