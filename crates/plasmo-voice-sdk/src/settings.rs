@@ -66,8 +66,7 @@ mod tests {
 
     #[test]
     fn desktop_ptt_requires_binding_but_mobile_touch_ptt_does_not() {
-        let mut mobile = VoiceSettings::default();
-        mobile.push_to_talk = false;
+        let mut mobile = VoiceSettings { push_to_talk: false, ..VoiceSettings::default() };
         assert!(apply_settings_action(
             &mut mobile,
             &VoiceUiAction::SetPushToTalk(true),
@@ -75,8 +74,7 @@ mod tests {
         ).unwrap());
         assert!(mobile.push_to_talk);
 
-        let mut desktop = VoiceSettings::default();
-        desktop.push_to_talk = false;
+        let mut desktop = VoiceSettings { push_to_talk: false, ..VoiceSettings::default() };
         assert_eq!(
             apply_settings_action(
                 &mut desktop,

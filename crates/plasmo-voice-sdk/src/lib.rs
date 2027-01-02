@@ -318,10 +318,12 @@ mod tests {
 
     #[test]
     fn settings_apply_audio_processing_preferences_to_capture_pipeline() {
-        let mut settings = VoiceSettings::default();
-        settings.push_to_talk = false;
-        settings.voice_activation_threshold_dbfs = Some(-42.0);
-        settings.noise_suppression = false;
+        let settings = VoiceSettings {
+            push_to_talk: false,
+            voice_activation_threshold_dbfs: Some(-42.0),
+            noise_suppression: false,
+            ..VoiceSettings::default()
+        };
         let mut pipeline = VoiceCapturePipeline::new(48_000, 1, 1).unwrap();
         settings.apply_capture_preferences(&mut pipeline).unwrap();
         assert_eq!(pipeline.voice_activation_threshold_dbfs(), Some(-42.0));
@@ -331,8 +333,10 @@ mod tests {
 
     #[test]
     fn capture_preferences_apply_microphone_gain() {
-        let mut settings = VoiceSettings::default();
-        settings.microphone_gain = 1.5;
+        let settings = VoiceSettings {
+            microphone_gain: 1.5,
+            ..VoiceSettings::default()
+        };
         let mut pipeline = VoiceCapturePipeline::new(48_000, 1, 1).unwrap();
         settings.apply_capture_preferences(&mut pipeline).unwrap();
         assert_eq!(pipeline.microphone_gain(), 1.5);
