@@ -6,6 +6,7 @@ members = [
     "crates/horizon-voice-udp",
     "crates/horizon-voice-runtime",
     "crates/plasmo-voice-sdk",
+    "crates/horizon-voice-ios",
 ]
 resolver = "2"
 
@@ -13,6 +14,8 @@ resolver = "2"
 edition = "2024"
 license = "MIT"
 rust-version = "1.85"
+authors = ["Beb3ix", "Devyko"]
+repository = "https://github.com/Beb3ix/Plasmo-voice-rust-"
 
 [workspace.lints.clippy]
 too_many_arguments = "allow"

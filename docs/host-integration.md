@@ -1,6 +1,6 @@
 # Host integration contract
 
-This workspace contains the portable protocol, session, UDP and audio-runtime pieces. A game client such as Horizon supplies the host services around them.
+This workspace contains the portable protocol, session, UDP and audio-runtime pieces. An iOS game client (Voxel or Horizon iOS) supplies the host services around them.
 
 ## 1. Start the voice session
 
@@ -28,7 +28,7 @@ Create and resolve the socket on a network worker, not on the render/game thread
 
 Every 20 ms, collect the active source IDs and call `runtime.next_playout(&source_id)` for each:
 
-- `Frame(frame)`: pass interleaved 48 kHz f32 PCM to the host mixer. `channels`, `distance` and `source_state` accompany the PCM; the host supplies world positions, attenuation, panning and per-player volume.
+- `Frame(frame)`: pass negotiated-rate f32 PCM to the host mixer. `channels`, `distance` and `source_state` accompany the PCM. For mono sources, the SDK exports `SpatialAudioMixer`, `SpatialAudioConfig` and `SpatialPosition`; the host supplies source/listener world positions and the listener's horizontal right vector to apply distance attenuation and equal-power stereo panning. Player-volume policy and world/entity position resolution remain host responsibilities.
 - `Ended { source_id }`: stop that source's output channel.
 - `None`: the jitter buffer is waiting for its prebuffer or for a later sequence to prove packet loss.
 
@@ -46,12 +46,37 @@ When the transmit gate transitions from open to closed or capture stops:
 
 `VoiceTransmitGate` implements voice-disable, mute and push-to-talk gating. `VoiceCapturePipeline` performs resampling, 20 ms framing, Opus encoding, sequence assignment and encrypted UDP transmission. It does not open the microphone device.
 
-## Not implemented by this workspace
+## iOS host work still required
 
-- Horizon packet-event and socket API adapter.
+- Voxel and Horizon iOS packet-event and socket adapters for their exact embedded SDK revisions.
 - iOS microphone permission flow and physical-device capture backend.
-- Output device, spatial mixer, listener position and world/entity position resolution.
-- Voice activity detection, mute/deafen and push-to-talk UI, per-player volume and route changes.
+- iOS audio-session coordination, output route handling, spatial mixer and world/entity position resolution.
+- Touch PTT, mute/deafen UI, per-player volume and route-change handling.
 - Automatic reconnect/resynchronization and real Paper-server interoperability test.
 
 Do not treat passing Rust tests as proof of end-to-end Plasmo Voice compatibility. The acceptance test remains a real Paper server running the target Plasmo Voice 2.2.x plugin, with a reference client speaking and listening in both directions.
+
+## iOS playback resampler ownership
+
+When using the iOS bridge, create one VoicePlaybackResampler for each active
+remote source after its SourceInfo is available. The resampler is stateful: retain
+it until SourceAudioEnd, source removal, negotiated sample-rate change, or iOS
+output-route change. Do not share a resampler across sources. On route changes,
+recreate the converter using the new VoiceAudio::output_format() and clear the
+playback ring so samples encoded for the old route do not leak into the new one.
+
+
+## Capture activation lifecycle and VAD
+
+The capture pipeline starts Plasmo sequence numbering at 1. When PTT is released
+or `VoiceCapturePipeline::voice_end_pending()` reports that voice activation has
+ended a phrase, the host must call `finish_activation(activation_id, distance)`
+and queue the returned PlayerAudioEnd body on the normal Minecraft TCP control
+channel. This method resets the sequence counter to 1 for the next activation.
+Generate a fresh activation ID for each activation. Do not reuse a previous ID.
+
+When PTT is enabled, apply settings with `VoiceSettings::configure_transmit_gate`
+and keep the gate closed until the PTT controller reports a valid press. When PTT
+is disabled, `apply_capture_preferences` enables the configured VAD threshold
+and hold duration. Voice activation never replaces the transmit gate: mute,
+global voice disable and app/world lifecycle must still close it immediately.

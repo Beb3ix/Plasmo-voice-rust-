@@ -2,7 +2,6 @@ name: Rust
 
 on:
   push:
-    branches: [main]
   pull_request:
 
 permissions:
@@ -18,6 +17,16 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Verify project provenance and license notices
+        run: |
+          test -s COPYRIGHT.md
+          test -s THIRD_PARTY_NOTICES.md
+          test -s licenses/THIRD_PARTY_MIT.txt
+          test -s licenses/COPYING-opus-rs
+          grep -F 'developers=Beb3ix,Devyko' crates/plasmo-voice-sdk/src/identity.rs
+          grep -F 'Copyright (c) 2026-2027 Beb3ix and Devyko' LICENSE
+          grep -F 'authors = ["Beb3ix", "Devyko"]' Cargo.toml
+          for manifest in crates/*/Cargo.toml; do grep -F 'authors.workspace = true' "$manifest"; done
       - name: Test workspace
         run: cargo test --workspace
       - name: Clippy

@@ -4,39 +4,29 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 rust-version = "1.85"
-description = "The iOS system calls the crates that forbid unsafe code can't make: links, the pasteboard, haptics, alerts, game controllers"
+description = "iOS system adapters for Horizon, including native voice audio I/O"
 
 [dependencies]
 horizon-client-input = { path = "../horizon-client-input" }
+horizon-voice-runtime = { path = "../../../../crates/horizon-voice-runtime" }
+horizon-voice-session = { path = "../../../../crates/horizon-voice-session" }
+horizon-voice-udp = { path = "../../../../crates/horizon-voice-udp" }
 
-# The versions winit 0.30 already uses (objc2 0.5), so nothing is built twice.
+# CPAL selects CoreAudio on iOS. Keep this dependency target-scoped so no
+# desktop audio backend is part of the product build.
 [target.'cfg(target_os = "ios")'.dependencies]
+cpal = { version = "0.16", default-features = false }
 objc2 = "0.5.2"
 block2 = "0.5.1"
 objc2-foundation = { version = "0.2.2", features = ["NSString", "NSURL", "NSDictionary", "NSArray", "NSGeometry", "NSValue"] }
 objc2-ui-kit = { version = "0.2.2", features = [
-    "block2",
-    "UIApplication",
-    "UIDevice",
-    "UIResponder",
-    "UIView",
-    "UIViewController",
-    "UIGeometry",
-    "UIAlertController",
-    "UIFeedbackGenerator",
-    "UIImpactFeedbackGenerator",
-    "UIPasteboard",
-    "UIDocumentPickerViewController",
+    "block2", "UIApplication", "UIDevice", "UIResponder", "UIView", "UIViewController",
+    "UIGeometry", "UIAlertController", "UIFeedbackGenerator", "UIImpactFeedbackGenerator",
+    "UIPasteboard", "UIDocumentPickerViewController"
 ] }
 objc2-game-controller = { version = "0.2.2", features = [
-    "GCController",
-    "GCDevice",
-    "GCExtendedGamepad",
-    "GCPhysicalInputProfile",
-    "GCControllerElement",
-    "GCControllerButtonInput",
-    "GCControllerAxisInput",
-    "GCControllerDirectionPad",
+    "GCController", "GCDevice", "GCExtendedGamepad", "GCPhysicalInputProfile",
+    "GCControllerElement", "GCControllerButtonInput", "GCControllerAxisInput", "GCControllerDirectionPad"
 ] }
 
 [lints]

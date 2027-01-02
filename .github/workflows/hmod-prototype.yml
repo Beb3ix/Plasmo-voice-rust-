@@ -2,9 +2,23 @@ name: HMOD prototype
 
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - 'integration/horizon/hmod/**'
+      - 'crates/horizon-voice-audio/**'
+      - 'crates/horizon-voice-protocol/**'
+      - 'crates/horizon-voice-runtime/**'
+      - 'crates/horizon-voice-session/**'
+      - 'crates/horizon-voice-udp/**'
+      - '.github/workflows/hmod-prototype.yml'
   push:
     paths:
       - 'integration/horizon/hmod/**'
+      - 'crates/horizon-voice-audio/**'
+      - 'crates/horizon-voice-protocol/**'
+      - 'crates/horizon-voice-runtime/**'
+      - 'crates/horizon-voice-session/**'
+      - 'crates/horizon-voice-udp/**'
       - '.github/workflows/hmod-prototype.yml'
 
 permissions:
@@ -20,7 +34,15 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Cache Horizon mod tool
+        id: horizon-mod-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-horizon-mod
+          key: cargo-horizon-mod-${{ runner.os }}-b7fad5b4222906033b3a3621924169e9256b1eee
+
       - name: Install Horizon mod tool
+        if: steps.horizon-mod-cache.outputs.cache-hit != 'true'
         run: cargo install --locked --git https://github.com/Cha0sCollective/Horizon --rev b7fad5b4222906033b3a3621924169e9256b1eee cargo-horizon-mod
 
       - name: Generate native mod against published signed Horizon SDK
@@ -43,13 +65,60 @@ jobs:
           manifest.write_text(content)
           cargo_manifest = Path("plasmo_voice/Cargo.toml")
           cargo_content = cargo_manifest.read_text()
+          dependencies = [
+              'log = "0.4"',
+              'horizon-voice-audio = { path = "../../../../crates/horizon-voice-audio" }',
+              'horizon-voice-protocol = { path = "../../../../crates/horizon-voice-protocol" }',
+              'horizon-voice-session = { path = "../../../../crates/horizon-voice-session" }',
+              'horizon-voice-runtime = { path = "../../../../crates/horizon-voice-runtime" }',
+          ]
+          for dependency in dependencies:
+              name = dependency.split(" =", 1)[0]
+              if not re.search(r"(?m)^" + re.escape(name) + r"\s*=", cargo_content):
+                  if re.search(r"(?m)^\[dependencies\]\s*$", cargo_content):
+                      cargo_content = re.sub(
+                          r"(?m)^(\[dependencies\]\s*)$",
+                          lambda match: match.group(1) + "\n" + dependency,
+                          cargo_content,
+                          count=1,
+                      )
+                  else:
+                      cargo_content = cargo_content.rstrip() + "\n\n[dependencies]\n" + dependency + "\n"
           if "[workspace]" not in cargo_content:
-              cargo_manifest.write_text(cargo_content.rstrip() + "\n\n[workspace]\n")
+              cargo_content = cargo_content.rstrip() + "\n\n[workspace]\n"
+          cargo_manifest.write_text(cargo_content)
           PY
         working-directory: ${{ github.workspace }}/integration/horizon/hmod
 
       - name: Check native HMOD source
         run: cargo horizon-mod check
+        working-directory: ${{ github.workspace }}/integration/horizon/hmod/plasmo_voice
+
+      - name: Stage portable voice crates for HMOD packaging
+        shell: bash
+        run: |
+          mkdir -p target/horizon-mod/crates
+          for crate in horizon-voice-audio horizon-voice-protocol horizon-voice-session horizon-voice-udp horizon-voice-runtime; do
+            cp -a "../../../../crates/$crate" "target/horizon-mod/crates/$crate"
+          done
+          cat > target/horizon-mod/Cargo.toml <<'EOF'
+          [workspace]
+          members = ["crates/horizon-voice-audio", "crates/horizon-voice-protocol", "crates/horizon-voice-session", "crates/horizon-voice-udp", "crates/horizon-voice-runtime"]
+          resolver = "2"
+
+          [workspace.package]
+          edition = "2024"
+          license = "MIT"
+          rust-version = "1.85"
+          authors = ["Beb3ix", "Devyko"]
+          repository = "https://github.com/Beb3ix/Plasmo-voice-rust-"
+
+          [workspace.lints.clippy]
+          too_many_arguments = "allow"
+          type_complexity = "allow"
+          needless_range_loop = "allow"
+          large_enum_variant = "allow"
+          EOF
         working-directory: ${{ github.workspace }}/integration/horizon/hmod/plasmo_voice
 
       - name: Build HMOD package
