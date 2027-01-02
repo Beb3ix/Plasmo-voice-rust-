@@ -55,3 +55,12 @@ When the transmit gate transitions from open to closed or capture stops:
 - Automatic reconnect/resynchronization and real Paper-server interoperability test.
 
 Do not treat passing Rust tests as proof of end-to-end Plasmo Voice compatibility. The acceptance test remains a real Paper server running the target Plasmo Voice 2.2.x plugin, with a reference client speaking and listening in both directions.
+
+## iOS playback resampler ownership
+
+When using the iOS bridge, create one VoicePlaybackResampler for each active
+remote source after its SourceInfo is available. The resampler is stateful: retain
+it until SourceAudioEnd, source removal, negotiated sample-rate change, or iOS
+output-route change. Do not share a resampler across sources. On route changes,
+recreate the converter using the new VoiceAudio::output_format() and clear the
+playback ring so samples encoded for the old route do not leak into the new one.

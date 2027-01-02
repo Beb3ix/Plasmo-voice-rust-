@@ -16,8 +16,9 @@ and `horizon_voice_ios::bridge`. The CoreAudio device layer is compiled only for
 - Caps each queue near 250 ms (the ring rounds its capacity to a power of two).
 - Playback clear is requested atomically by the runtime and applied by the output
   callback, preserving single-consumer ownership.
-- Exposes native sample rate and channel count to the bridge. The bridge converts
-  decoded PCM to the output route's rate and mono/stereo layout.
+- Exposes native sample rate and channel count to the bridge. A streaming
+  VoicePlaybackResampler preserves interpolation phase across frames and maps
+  each source to the output route's rate and mono/stereo layout.
 
 ## Startup order
 
@@ -29,8 +30,9 @@ and `horizon_voice_ios::bridge`. The CoreAudio device layer is compiled only for
 3. Open `VoiceAudio::open()` from the voice lifecycle/worker thread.
 4. Call `read_capture(max_samples)` on the voice worker, then pass the native-rate
    interleaved f32 samples to `create_capture_pipeline` and `capture_and_send`.
-5. Feed decoded Plasmo frames through `queue_decoded_frame`; the bridge resamples
-   and maps mono/stereo channels before queueing playback.
+5. For each remote source, create and retain one `VoicePlaybackResampler` using
+   `create_playback_resampler`. Feed subsequent decoded frames through
+   `queue_decoded_frame`; do not share one converter between sources.
 6. On mute, deafen, disconnect or teardown, call `clear_playback()` when needed
    and drop `VoiceAudio` to stop both CPAL streams.
 
@@ -42,7 +44,7 @@ and `horizon_voice_ios::bridge`. The CoreAudio device layer is compiled only for
   reactivation handling, coordinated with the launcher rather than configured
   independently by this crate.
 - A lifecycle manager that restarts the CPAL streams after route changes and rebuilds
-  the resampler/capture pipeline using the new device format.
+  the capture pipeline and every source playback resampler using the new device format.
 - Physical iPhone tests for speaker, receiver, wired headset and Bluetooth routes.
 - Full Voxel integration against its exact embedded Horizon SDK and a live Paper +
   Plasmo Voice 2.2.x server.
