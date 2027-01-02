@@ -127,8 +127,8 @@ impl AudioLifecycleController {
         } else if opened {
             self.streams_open = false;
             vec![
-                AudioLifecycleAction::StopStreams,
                 AudioLifecycleAction::ClearPlayback,
+                AudioLifecycleAction::StopStreams,
             ]
         } else {
             self.streams_open = false;
@@ -205,8 +205,8 @@ impl AudioLifecycleController {
         self.streams_open = false;
         self.streams_pending = false;
         vec![
-            AudioLifecycleAction::StopStreams,
             AudioLifecycleAction::ClearPlayback,
+            AudioLifecycleAction::StopStreams,
         ]
     }
 
@@ -277,8 +277,8 @@ impl AudioLifecycleController {
             self.streams_open = false;
             self.streams_pending = false;
             vec![
-                AudioLifecycleAction::StopStreams,
                 AudioLifecycleAction::ClearPlayback,
+                AudioLifecycleAction::StopStreams,
             ]
         } else {
             Vec::new()
@@ -341,7 +341,7 @@ mod tests {
         start_to_open(&mut lifecycle);
         assert_eq!(
             lifecycle.on_interruption_began(),
-            vec![Action::StopStreams, Action::ClearPlayback]
+            vec![Action::ClearPlayback, Action::StopStreams]
         );
         assert!(!lifecycle.streams_open());
         assert_eq!(
@@ -375,7 +375,7 @@ mod tests {
         start_to_open(&mut lifecycle);
         assert_eq!(
             lifecycle.on_app_backgrounded(),
-            vec![Action::StopStreams, Action::ClearPlayback]
+            vec![Action::ClearPlayback, Action::StopStreams]
         );
         assert!(!lifecycle.streams_open());
         assert_eq!(
@@ -437,7 +437,7 @@ mod tests {
         assert!(lifecycle.streams_open());
         assert_eq!(
             lifecycle.stop(),
-            vec![Action::StopStreams, Action::ClearPlayback]
+            vec![Action::ClearPlayback, Action::StopStreams]
         );
     }
 
@@ -447,7 +447,7 @@ mod tests {
         start_to_open(&mut lifecycle);
         assert_eq!(
             lifecycle.on_stream_failed(),
-            vec![Action::StopStreams, Action::ClearPlayback]
+            vec![Action::ClearPlayback, Action::StopStreams]
         );
         assert!(!lifecycle.streams_open());
         assert_eq!(lifecycle.retry(), vec![Action::OpenStreams]);
