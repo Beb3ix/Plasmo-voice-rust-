@@ -24,6 +24,9 @@ pub fn apply_settings_action(
         VoiceUiAction::SetMicrophoneMuted(value) => next.microphone_muted = *value,
         VoiceUiAction::SetDeafened(value) => next.deafened = *value,
         VoiceUiAction::SetPushToTalk(value) => next.push_to_talk = *value,
+        VoiceUiAction::SetVoiceActivationThreshold(value) => next.voice_activation_threshold_dbfs = *value,
+        VoiceUiAction::SetVoiceActivationHoldFrames(value) => next.voice_activation_hold_frames = *value,
+        VoiceUiAction::SetNoiseSuppression(value) => next.noise_suppression = *value,
         VoiceUiAction::SetActivationDistance(value) => next.activation_distance = *value,
         VoiceUiAction::SetMicrophoneGain(value) => next.microphone_gain = *value,
         VoiceUiAction::SetOutputGain(value) => next.output_gain = *value,
@@ -111,6 +114,24 @@ mod tests {
             HostPlatform::Desktop,
         ).unwrap();
         assert!(settings.push_to_talk);
+    }
+
+
+    #[test]
+    fn voice_activation_and_noise_actions_update_settings() {
+        let mut settings = VoiceSettings::default();
+        assert!(apply_settings_action(
+            &mut settings,
+            &VoiceUiAction::SetVoiceActivationThreshold(Some(-42.0)),
+            HostPlatform::Mobile,
+        ).unwrap());
+        assert_eq!(settings.voice_activation_threshold_dbfs, Some(-42.0));
+        assert!(apply_settings_action(
+            &mut settings,
+            &VoiceUiAction::SetNoiseSuppression(false),
+            HostPlatform::Mobile,
+        ).unwrap());
+        assert!(!settings.noise_suppression);
     }
 
     #[test]

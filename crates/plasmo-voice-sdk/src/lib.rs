@@ -35,6 +35,12 @@ pub struct VoiceSettings {
     pub microphone_muted: bool,
     pub deafened: bool,
     pub push_to_talk: bool,
+    /// Voice activation threshold in dBFS; None selects push-to-talk/manual gating.
+    pub voice_activation_threshold_dbfs: Option<f32>,
+    /// Frames retained after speech falls below threshold (20 ms per frame).
+    pub voice_activation_hold_frames: u32,
+    /// High-pass filter and adaptive noise gate.
+    pub noise_suppression: bool,
     pub activation_distance: u16,
     /// Linear gain multiplier; 1.0 is unchanged. Valid range is 0.0..=2.0.
     pub microphone_gain: f32,
@@ -55,6 +61,9 @@ impl Default for VoiceSettings {
             microphone_muted: false,
             deafened: false,
             push_to_talk: false,
+            voice_activation_threshold_dbfs: None,
+            voice_activation_hold_frames: 15,
+            noise_suppression: true,
             activation_distance: 16,
             microphone_gain: 1.0,
             output_gain: 1.0,
@@ -68,6 +77,9 @@ impl Default for VoiceSettings {
 impl VoiceSettings {
     /// Reject invalid values before a host persists or applies settings.
     pub fn validate(&self) -> Result<(), SettingsError> {
+        if self.voice_activation_threshold_dbfs.is_some_and(|value| !value.is_finite() || !(-127.0..=0.0).contains(&value)) {
+            return Err(SettingsError::InvalidVoiceActivationThreshold);
+        }
         if self.activation_distance == 0 {
             return Err(SettingsError::ZeroActivationDistance);
         }
@@ -96,6 +108,7 @@ pub enum SettingsError {
     ZeroActivationDistance,
     InvalidMicrophoneGain,
     InvalidOutputGain,
+    InvalidVoiceActivationThreshold,
     MissingPushToTalkBinding,
 }
 
@@ -105,6 +118,7 @@ impl std::fmt::Display for SettingsError {
             Self::ZeroActivationDistance => "activation distance must be greater than zero",
             Self::InvalidMicrophoneGain => "microphone gain must be finite and between 0 and 2",
             Self::InvalidOutputGain => "output gain must be finite and between 0 and 2",
+            Self::InvalidVoiceActivationThreshold => "voice activation threshold must be finite and between -127 and 0 dBFS",
             Self::MissingPushToTalkBinding => "desktop push-to-talk requires a key binding",
         };
         f.write_str(message)
@@ -157,6 +171,9 @@ pub enum VoiceUiAction {
     SetMicrophoneMuted(bool),
     SetDeafened(bool),
     SetPushToTalk(bool),
+    SetVoiceActivationThreshold(Option<f32>),
+    SetVoiceActivationHoldFrames(u32),
+    SetNoiseSuppression(bool),
     SetActivationDistance(u16),
     SetMicrophoneGain(f32),
     SetOutputGain(f32),
@@ -206,6 +223,24 @@ mod tests {
         settings.microphone_gain = 1.0;
         settings.activation_distance = 0;
         assert_eq!(settings.validate(), Err(SettingsError::ZeroActivationDistance));
+    }
+
+
+    #[test]
+    fn voice_activation_and_noise_suppression_defaults_are_valid() {
+        let settings = VoiceSettings::default();
+        assert!(settings.noise_suppression);
+        assert_eq!(settings.voice_activation_threshold_dbfs, None);
+        assert_eq!(settings.voice_activation_hold_frames, 15);
+        assert!(settings.validate().is_ok());
+    }
+
+    #[test]
+    fn rejects_invalid_voice_activation_thresholds() {
+        let settings = VoiceSettings { voice_activation_threshold_dbfs: Some(f32::NAN), ..VoiceSettings::default() };
+        assert_eq!(settings.validate(), Err(SettingsError::InvalidVoiceActivationThreshold));
+        let settings = VoiceSettings { voice_activation_threshold_dbfs: Some(2.0), ..VoiceSettings::default() };
+        assert_eq!(settings.validate(), Err(SettingsError::InvalidVoiceActivationThreshold));
     }
 
     #[test]
