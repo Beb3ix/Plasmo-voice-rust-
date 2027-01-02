@@ -62,9 +62,9 @@ impl Default for VoiceSettings {
             voice_enabled: true,
             microphone_muted: false,
             deafened: false,
-            push_to_talk: false,
+            push_to_talk: true,
             push_to_talk_toggle: false,
-            voice_activation_threshold_dbfs: None,
+            voice_activation_threshold_dbfs: Some(-45.0),
             voice_activation_hold_frames: 15,
             noise_suppression: true,
             activation_distance: 16,
@@ -95,6 +95,19 @@ impl VoiceSettings {
         Ok(())
     }
 
+    /// Apply enable/mute/PTT policy to the runtime gate. The host updates
+    /// pressed state from PushToTalkController on every key/touch transition.
+    pub fn configure_transmit_gate(&self, gate: &mut VoiceTransmitGate) {
+        gate.set_voice_enabled(self.voice_enabled);
+        gate.set_microphone_muted(self.microphone_muted);
+        gate.set_push_to_talk_required(self.push_to_talk);
+        gate.set_push_to_talk_pressed(false);
+    }
+
+    pub fn configure_ptt_controller(&self, controller: &mut PushToTalkController) {
+        controller.set_toggle(self.push_to_talk_toggle);
+    }
+
     /// Desktop hosts must have a keyboard binding when keyboard PTT is enabled.
     /// Mobile hosts can use a touch-and-hold control and should call validate().
     /// Apply capture preferences to an existing pipeline. Call again when the
@@ -107,7 +120,7 @@ impl VoiceSettings {
         pipeline.set_noise_suppression(self.noise_suppression);
         pipeline.set_microphone_gain(self.microphone_gain).map_err(|error| error.to_string())?;
         pipeline.set_voice_activation(
-            self.voice_activation_threshold_dbfs,
+            if self.push_to_talk { None } else { self.voice_activation_threshold_dbfs },
             self.voice_activation_hold_frames,
         ).map_err(|error| error.to_string())?;
         Ok(())
@@ -271,6 +284,8 @@ mod tests {
         let settings = VoiceSettings::default();
         assert!(settings.noise_suppression);
         assert!(!settings.push_to_talk_toggle);
+        assert!(settings.push_to_talk);
+        assert_eq!(settings.voice_activation_threshold_dbfs, Some(-45.0));
         assert_eq!(settings.voice_activation_threshold_dbfs, None);
         assert_eq!(settings.voice_activation_hold_frames, 15);
         assert!(settings.validate().is_ok());
@@ -284,6 +299,23 @@ mod tests {
         assert_eq!(settings.validate(), Err(SettingsError::InvalidVoiceActivationThreshold));
     }
 
+
+
+    #[test]
+    fn default_settings_configure_a_closed_push_to_talk_gate() {
+        let settings = VoiceSettings::default();
+        let mut gate = VoiceTransmitGate::new();
+        settings.configure_transmit_gate(&mut gate);
+        assert!(!gate.is_open());
+        let mut controller = PushToTalkController::new(false);
+        settings.configure_ptt_controller(&mut controller);
+        controller.key(true, true);
+        gate.set_push_to_talk_pressed(controller.is_on());
+        assert!(gate.is_open());
+        controller.key(false, true);
+        gate.set_push_to_talk_pressed(controller.is_on());
+        assert!(!gate.is_open());
+    }
 
     #[test]
     fn settings_apply_audio_processing_preferences_to_capture_pipeline() {
