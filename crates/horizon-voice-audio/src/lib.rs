@@ -399,6 +399,7 @@ pub struct VoiceCaptureEncoder {
     pending: Vec<f32>,
     noise_suppressor: Option<NoiseSuppressor>,
     voice_activation: Option<VoiceActivation>,
+    last_input_level_dbfs: f32,
 }
 
 impl VoiceCaptureEncoder {
@@ -434,6 +435,7 @@ impl VoiceCaptureEncoder {
             noise_suppressor: Some(NoiseSuppressor::new(format.sample_rate, format.frame_samples, channels as u8)
                 .map_err(|error| AudioError::Codec(error.to_owned()))?),
             voice_activation: None,
+            last_input_level_dbfs: -127.0,
         })
     }
 
@@ -466,6 +468,8 @@ impl VoiceCaptureEncoder {
         self.voice_activation.as_ref().map(VoiceActivation::threshold_dbfs)
     }
 
+    pub fn input_level_dbfs(&self) -> f32 { self.last_input_level_dbfs }
+
     /// Feed arbitrary input callback chunks. Returns zero or more complete
     /// encrypted-ready Opus payloads; packet encryption is applied by the UDP layer.
     pub fn encode_ready_frames(&mut self, input: &[f32]) -> Result<Vec<Vec<u8>>, AudioError> {
@@ -487,6 +491,7 @@ impl VoiceCaptureEncoder {
         let mut frames = Vec::new();
         while self.pending.len() >= frame_len {
             let mut frame = self.pending.drain(..frame_len).collect::<Vec<_>>();
+            self.last_input_level_dbfs = activation::level_dbfs(&frame);
             if let Some(suppressor) = self.noise_suppressor.as_mut() {
                 suppressor.process(&mut frame)
                     .map_err(|error| AudioError::Codec(error.to_owned()))?;

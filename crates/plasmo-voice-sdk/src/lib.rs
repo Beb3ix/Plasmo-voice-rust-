@@ -94,6 +94,21 @@ impl VoiceSettings {
 
     /// Desktop hosts must have a keyboard binding when keyboard PTT is enabled.
     /// Mobile hosts can use a touch-and-hold control and should call validate().
+    /// Apply capture preferences to an existing pipeline. Call again when the
+    /// user changes noise suppression or voice activation settings.
+    pub fn apply_capture_preferences(
+        &self,
+        pipeline: &mut VoiceCapturePipeline,
+    ) -> Result<(), String> {
+        self.validate().map_err(|error| error.to_string())?;
+        pipeline.set_noise_suppression(self.noise_suppression);
+        pipeline.set_voice_activation(
+            self.voice_activation_threshold_dbfs,
+            self.voice_activation_hold_frames,
+        ).map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
     pub fn validate_for_desktop(&self) -> Result<(), SettingsError> {
         self.validate()?;
         if self.push_to_talk && self.push_to_talk_binding.as_deref().is_none_or(str::is_empty) {
@@ -154,6 +169,13 @@ pub struct VoiceUiState {
     pub players: Vec<VoicePlayer>,
     pub available_input_devices: Vec<AudioDevice>,
     pub available_output_devices: Vec<AudioDevice>,
+    /// Last captured input level, measured before noise suppression.
+    pub input_level_dbfs: f32,
+    pub noise_floor_dbfs: Option<f32>,
+    pub transmitting: bool,
+    pub input_level_dbfs: f32,
+    pub noise_floor_dbfs: Option<f32>,
+    pub transmitting: bool,
     pub last_error: Option<String>,
 }
 

@@ -726,6 +726,8 @@ impl VoiceCapturePipeline {
         self.encoder.voice_activation_threshold_dbfs()
     }
 
+    pub fn input_level_dbfs(&self) -> f32 { self.encoder.input_level_dbfs() }
+
     pub fn channels(&self) -> u8 { self.encoder.channels() }
     pub fn sample_rate(&self) -> u32 { self.encoder.sample_rate() }
     pub fn frame_samples(&self) -> usize { self.encoder.frame_samples() }
