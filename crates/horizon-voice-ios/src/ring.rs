@@ -81,7 +81,7 @@ impl Consumer {
  #[test]fn sanitizes_samples(){let(mut p,mut c)=bounded(4);p.push(&[f32::NAN,f32::INFINITY,-2.0,0.5]);let mut o=[0.0;4];assert_eq!(c.pop(&mut o),4);assert_eq!(o,[0.0,0.0,-1.0,0.5]);}
  #[test]fn clear_discards_queued_samples(){let(mut p,mut c)=bounded(8);p.push(&[0.1,0.2,0.3]);c.clear();assert!(c.is_empty());}
  #[test]fn producer_flush_is_applied_by_consumer(){let(mut p,mut c)=bounded(8);p.push(&[0.1,0.2,0.3]);p.request_clear();let mut o=[0.0;4];assert_eq!(c.pop(&mut o),0);assert!(c.is_empty());}
- #[test]fn consumer_clear_does_not_consume_a_later_flush_generation(){let(mut p,mut c)=bounded(8);p.push(&[0.1,0.2]);c.clear();assert!(c.is_empty());p.push(&[0.3]);p.request_clear();let mut o=[0.0;2];assert_eq!(c.pop(&mut o),0);assert!(c.is_empty());}
+ #[test]fn consumer_clear_and_producer_flush_discard_pending_samples(){let(mut p,mut c)=bounded(8);p.push(&[0.1,0.2]);c.clear();assert!(c.is_empty());p.push(&[0.3]);p.request_clear();let mut o=[0.0;2];assert_eq!(c.pop(&mut o),0);assert!(c.is_empty());}
  #[test]fn format_conversion_works_without_intermediate_pcm_buffer(){
   let(mut producer,mut consumer)=bounded(8);
   assert_eq!(producer.push_converted(&[i16::MIN,0,i16::MAX],|sample|sample as f32/32768.0),3);
