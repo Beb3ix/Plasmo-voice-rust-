@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, VecDeque};
 pub mod activation;
 pub mod dsp;
 
-use activation::{VoiceActivation, level_dbfs};
+use activation::VoiceActivation;
 use dsp::NoiseSuppressor;
 
 use opus_rs::{Application, OpusDecoder, OpusEncoder};

@@ -706,6 +706,26 @@ impl VoiceCapturePipeline {
         })
     }
 
+    /// Configure the portable Earshot-style microphone noise gate.
+    pub fn set_noise_suppression(&mut self, enabled: bool) {
+        self.encoder.set_noise_suppression(enabled);
+    }
+
+    pub fn noise_floor_dbfs(&self) -> Option<f32> { self.encoder.noise_floor_dbfs() }
+
+    /// Enable frame-level voice activation, or disable it by passing None.
+    pub fn set_voice_activation(
+        &mut self,
+        threshold_dbfs: Option<f32>,
+        hold_frames: u32,
+    ) -> Result<(), CapturePipelineError> {
+        self.encoder.set_voice_activation(threshold_dbfs, hold_frames).map_err(Into::into)
+    }
+
+    pub fn voice_activation_threshold_dbfs(&self) -> Option<f32> {
+        self.encoder.voice_activation_threshold_dbfs()
+    }
+
     pub fn channels(&self) -> u8 { self.encoder.channels() }
     pub fn sample_rate(&self) -> u32 { self.encoder.sample_rate() }
     pub fn frame_samples(&self) -> usize { self.encoder.frame_samples() }
