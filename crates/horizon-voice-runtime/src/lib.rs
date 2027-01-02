@@ -760,6 +760,19 @@ impl VoiceCapturePipeline {
 
     pub fn microphone_gain(&self) -> f32 { self.encoder.microphone_gain() }
 
+    /// Whether VAD has completed a voice segment and the host must queue PlayerAudioEnd.
+    pub fn voice_end_pending(&self) -> bool { self.encoder.voice_end_pending() }
+
+    /// Finish the current Plasmo activation. Send the returned payload over the
+    /// Minecraft TCP control channel, then start any later activation with a new ID.
+    /// Sequence numbering is reset to 1 for the next activation.
+    pub fn finish_activation(&mut self, activation_id: &[u8; 16], distance: i16) -> Option<Vec<u8>> {
+        let payload = self.end_payload(activation_id, distance)?;
+        self.next_sequence = 1;
+        self.encoder.acknowledge_voice_end();
+        Some(payload)
+    }
+
     pub fn channels(&self) -> u8 { self.encoder.channels() }
     pub fn sample_rate(&self) -> u32 { self.encoder.sample_rate() }
     pub fn frame_samples(&self) -> usize { self.encoder.frame_samples() }
@@ -1397,6 +1410,21 @@ mod tests {
         assert!(!gate.is_open());
         gate.set_voice_enabled(true);
         assert!(gate.is_open());
+    }
+
+
+    #[test]
+    fn finishing_activation_emits_end_payload_and_resets_sequence_to_one() {
+        let mut capture = VoiceCapturePipeline::new(48_000, 1, 1).unwrap();
+        assert!(capture.finish_activation(&[0x55;16], 16).is_none());
+        let _frames = capture.encode_input(&vec![0.2; FRAME_SAMPLES + 1]).unwrap();
+        assert_eq!(capture.next_sequence(), 1);
+        // Simulate one successfully sent 20 ms packet.
+        capture.next_sequence = 2;
+        let end = capture.finish_activation(&[0x55;16], 16).unwrap();
+        assert_eq!(capture.next_sequence(), 1);
+        assert!(!end.is_empty());
+        assert!(capture.finish_activation(&[0x55;16], 16).is_none());
     }
 
     #[test]

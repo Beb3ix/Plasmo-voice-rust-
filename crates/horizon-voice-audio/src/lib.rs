@@ -401,6 +401,8 @@ pub struct VoiceCaptureEncoder {
     voice_activation: Option<VoiceActivation>,
     last_input_level_dbfs: f32,
     microphone_gain: f32,
+    voice_active: bool,
+    voice_end_pending: bool,
 }
 
 impl VoiceCaptureEncoder {
@@ -438,6 +440,8 @@ impl VoiceCaptureEncoder {
             voice_activation: None,
             last_input_level_dbfs: -127.0,
             microphone_gain: 1.0,
+            voice_active: false,
+            voice_end_pending: false,
         })
     }
 
@@ -456,6 +460,10 @@ impl VoiceCaptureEncoder {
     /// Enable voice activation with a dBFS threshold. Passing None disables VAD
     /// and leaves push-to-talk/host gating in control.
     pub fn set_voice_activation(&mut self, threshold_dbfs: Option<f32>, hold_frames: u32) -> Result<(), AudioError> {
+        if self.voice_active && threshold_dbfs.is_none() {
+            self.voice_active = false;
+            self.voice_end_pending = true;
+        }
         self.voice_activation = match threshold_dbfs {
             Some(threshold) => Some(
                 VoiceActivation::new(threshold, hold_frames)
@@ -469,6 +477,14 @@ impl VoiceCaptureEncoder {
     pub fn voice_activation_threshold_dbfs(&self) -> Option<f32> {
         self.voice_activation.as_ref().map(VoiceActivation::threshold_dbfs)
     }
+
+    /// True when the VAD has ended a previously active voice segment.
+    pub fn voice_end_pending(&self) -> bool { self.voice_end_pending }
+
+    /// Acknowledge an activation end after its TCP PlayerAudioEnd was queued.
+    pub fn acknowledge_voice_end(&mut self) { self.voice_end_pending = false; }
+
+    pub fn is_voice_active(&self) -> bool { self.voice_active }
 
     pub fn input_level_dbfs(&self) -> f32 { self.last_input_level_dbfs }
 
@@ -509,9 +525,16 @@ impl VoiceCaptureEncoder {
                 suppressor.process(&mut frame)
                     .map_err(|error| AudioError::Codec(error.to_owned()))?;
             }
-            if self.voice_activation.as_mut().is_some_and(|activation| !activation.should_transmit(&frame)) {
+            let should_transmit = self.voice_activation.as_mut()
+                .is_none_or(|activation| activation.should_transmit(&frame));
+            if !should_transmit {
+                if self.voice_active {
+                    self.voice_active = false;
+                    self.voice_end_pending = true;
+                }
                 continue;
             }
+            if self.voice_activation.is_some() { self.voice_active = true; }
             let pcm = frame.into_iter().map(|sample| {
                 if sample <= -1.0 { i16::MIN }
                 else { (sample * f32::from(i16::MAX)).round() as i16 }
@@ -1045,6 +1068,24 @@ mod tests {
         assert_eq!(capture.encode_ready_frames(&quiet).unwrap().len(), 1);
         assert_eq!(capture.encode_ready_frames(&quiet).unwrap().len(), 1);
         assert_eq!(capture.encode_ready_frames(&quiet).unwrap().len(), 0);
+    }
+
+
+    #[test]
+    fn voice_activation_reports_segment_end_after_hold_expires() {
+        let mut capture = VoiceCaptureEncoder::new(48_000, 1).unwrap();
+        capture.set_noise_suppression(false);
+        capture.set_voice_activation(Some(-30.0), 1).unwrap();
+        assert_eq!(capture.encode_ready_frames(&vec![0.5; FRAME_SAMPLES + 1]).unwrap().len(), 1);
+        assert!(capture.is_voice_active());
+        assert!(!capture.voice_end_pending());
+        assert_eq!(capture.encode_ready_frames(&vec![0.001; FRAME_SAMPLES + 1]).unwrap().len(), 1);
+        assert!(capture.is_voice_active());
+        assert_eq!(capture.encode_ready_frames(&vec![0.001; FRAME_SAMPLES + 1]).unwrap().len(), 0);
+        assert!(!capture.is_voice_active());
+        assert!(capture.voice_end_pending());
+        capture.acknowledge_voice_end();
+        assert!(!capture.voice_end_pending());
     }
 
     #[test]
