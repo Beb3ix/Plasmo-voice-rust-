@@ -6,6 +6,12 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+pub mod activation;
+pub mod dsp;
+
+use activation::{VoiceActivation, level_dbfs};
+use dsp::NoiseSuppressor;
+
 use opus_rs::{Application, OpusDecoder, OpusEncoder};
 
 /// Plasmo Voice's standard audio sample rate.
@@ -390,7 +396,9 @@ pub struct VoiceCaptureEncoder {
     encoder: VoiceEncoder,
     input_channels: usize,
     channels: usize,
-    pending: Vec<i16>,
+    pending: Vec<f32>,
+    noise_suppressor: Option<NoiseSuppressor>,
+    voice_activation: Option<VoiceActivation>,
 }
 
 impl VoiceCaptureEncoder {
@@ -423,7 +431,39 @@ impl VoiceCaptureEncoder {
             input_channels,
             channels,
             pending: Vec::new(),
+            noise_suppressor: Some(NoiseSuppressor::new(format.sample_rate, format.frame_samples, channels as u8)
+                .map_err(|error| AudioError::Codec(error.to_owned()))?),
+            voice_activation: None,
         })
+    }
+
+    /// Enable or disable Earshot-style high-pass/adaptive noise suppression.
+    pub fn set_noise_suppression(&mut self, enabled: bool) {
+        self.noise_suppressor = if enabled {
+            NoiseSuppressor::new(self.encoder.sample_rate(), self.encoder.frame_samples(), self.channels as u8).ok()
+        } else { None };
+    }
+
+    pub fn noise_suppression_enabled(&self) -> bool { self.noise_suppressor.is_some() }
+    pub fn noise_floor_dbfs(&self) -> Option<f32> {
+        self.noise_suppressor.as_ref().map(NoiseSuppressor::floor_dbfs)
+    }
+
+    /// Enable voice activation with a dBFS threshold. Passing None disables VAD
+    /// and leaves push-to-talk/host gating in control.
+    pub fn set_voice_activation(&mut self, threshold_dbfs: Option<f32>, hold_frames: u32) -> Result<(), AudioError> {
+        self.voice_activation = match threshold_dbfs {
+            Some(threshold) => Some(
+                VoiceActivation::new(threshold, hold_frames)
+                    .map_err(|error| AudioError::Codec(error.to_owned()))?
+            ),
+            None => None,
+        };
+        Ok(())
+    }
+
+    pub fn voice_activation_threshold_dbfs(&self) -> Option<f32> {
+        self.voice_activation.as_ref().map(VoiceActivation::threshold_dbfs)
     }
 
     /// Feed arbitrary input callback chunks. Returns zero or more complete
@@ -441,20 +481,24 @@ impl VoiceCaptureEncoder {
                 .collect::<Vec<_>>(),
             _ => resampled,
         };
-        self.pending.extend(adapted.into_iter().map(|sample| {
-            let sample = sample.clamp(-1.0, 1.0);
-            if sample <= -1.0 {
-                i16::MIN
-            } else {
-                (sample * f32::from(i16::MAX)).round() as i16
-            }
-        }));
+        self.pending.extend(adapted.into_iter().map(|sample| sample.clamp(-1.0, 1.0)));
 
         let frame_len = self.encoder.frame_samples() * self.channels;
         let mut frames = Vec::new();
         while self.pending.len() >= frame_len {
-            let frame = self.pending.drain(..frame_len).collect::<Vec<_>>();
-            frames.push(self.encoder.encode_20ms(&frame)?);
+            let mut frame = self.pending.drain(..frame_len).collect::<Vec<_>>();
+            if let Some(suppressor) = self.noise_suppressor.as_mut() {
+                suppressor.process(&mut frame)
+                    .map_err(|error| AudioError::Codec(error.to_owned()))?;
+            }
+            if self.voice_activation.as_mut().is_some_and(|activation| !activation.should_transmit(&frame)) {
+                continue;
+            }
+            let pcm = frame.into_iter().map(|sample| {
+                if sample <= -1.0 { i16::MIN }
+                else { (sample * f32::from(i16::MAX)).round() as i16 }
+            }).collect::<Vec<_>>();
+            frames.push(self.encoder.encode_20ms(&pcm)?);
         }
         // Keep the frame assembler bounded if the network/game thread stalls.
         const MAX_PENDING_FRAMES: usize = 8;
@@ -970,6 +1014,32 @@ mod tests {
         assert!(encoded.iter().all(|packet| !packet.is_empty() && packet.len() <= MAX_FRAME_BYTES));
     }
 
+
+
+    #[test]
+    fn capture_encoder_can_enable_voice_activation_and_holds_word_endings() {
+        let mut capture = VoiceCaptureEncoder::new(48_000, 1).unwrap();
+        capture.set_noise_suppression(false);
+        capture.set_voice_activation(Some(-25.0), 2).unwrap();
+        let loud = vec![0.5; FRAME_SAMPLES + 1];
+        let quiet = vec![0.001; FRAME_SAMPLES + 1];
+        assert_eq!(capture.encode_ready_frames(&loud).unwrap().len(), 1);
+        assert_eq!(capture.encode_ready_frames(&quiet).unwrap().len(), 1);
+        assert_eq!(capture.encode_ready_frames(&quiet).unwrap().len(), 1);
+        assert_eq!(capture.encode_ready_frames(&quiet).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn capture_encoder_noise_suppression_can_be_disabled_and_reported() {
+        let mut capture = VoiceCaptureEncoder::new(48_000, 1).unwrap();
+        assert!(capture.noise_suppression_enabled());
+        assert!(capture.noise_floor_dbfs().is_some());
+        capture.set_noise_suppression(false);
+        assert!(!capture.noise_suppression_enabled());
+        assert_eq!(capture.noise_floor_dbfs(), None);
+        capture.set_noise_suppression(true);
+        assert!(capture.noise_suppression_enabled());
+    }
 
     #[test]
     fn streaming_resampler_preserves_continuity_across_chunks() {
