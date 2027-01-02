@@ -1347,7 +1347,8 @@ mod tests {
     #[test]
     fn capture_pipeline_assembles_numbered_twenty_ms_opus_frames() {
         let mut capture = VoiceCapturePipeline::new(48_000, 1, 1).unwrap();
-        let pcm = vec![0.1f32; FRAME_SAMPLES * 2];
+        // One additional input sample is retained as the streaming resampler's look-ahead.
+        let pcm = vec![0.1f32; FRAME_SAMPLES * 2 + 1];
         let frames = capture.encode_input(&pcm).unwrap();
         assert_eq!(frames.len(), 2);
         assert!(frames.iter().all(|packet| !packet.is_empty()));
