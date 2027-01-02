@@ -758,6 +758,8 @@ impl VoiceCapturePipeline {
         self.encoder.set_microphone_gain(gain).map_err(Into::into)
     }
 
+    pub fn microphone_gain(&self) -> f32 { self.encoder.microphone_gain() }
+
     pub fn channels(&self) -> u8 { self.encoder.channels() }
     pub fn sample_rate(&self) -> u32 { self.encoder.sample_rate() }
     pub fn frame_samples(&self) -> usize { self.encoder.frame_samples() }

@@ -22,6 +22,9 @@ This repository targets **iOS only**. The supported integration targets are Voxe
 - [x] Unified portable runtime facade joining control events to per-source audio playout
 - [x] Per-source/per-player mute and global deafen state with immediate queue flushing
 - [x] Portable microphone transmit gate for voice-disable, mute and push-to-talk state
+- [x] Earshot-style microphone high-pass/adaptive noise suppression and input level meter
+- [x] Frame-based voice activation with configurable dBFS threshold and phrase-end hold
+- [x] Push-to-talk hold/toggle controller; safe default mode is push-to-talk
 - [ ] iOS host adapters for Voxel and Horizon iOS
 - [x] iOS-only CoreAudio adapter with lock-free SPSC queues and F32/I16/U16/I32 conversion (device validation pending)
 - [ ] Complete native Voice UI in Horizon iOS and Voxel iOS (in-game HUD button + touch panel)

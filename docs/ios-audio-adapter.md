@@ -18,7 +18,9 @@ and `horizon_voice_ios::bridge`. The CoreAudio device layer is compiled only for
 - Caps each queue near 250 ms (the ring rounds its capacity to a power of two).
 - Playback clear is requested atomically by the runtime and applied by the output
   callback, preserving single-consumer ownership.
-- Exposes native sample rate and channel count to the bridge. A streaming
+- Downmixes all input layouts to mono before portable resampling, matching Earshot's capture path.
+- Applies configurable microphone gain, 80 Hz high-pass and adaptive noise gate outside the real-time callback.
+- Exposes input meter (dBFS), estimated noise floor and native sample rate to the runtime. A streaming
   VoicePlaybackResampler preserves interpolation phase across frames and maps
   each source to the output route's rate and mono/stereo layout.
 
@@ -35,7 +37,10 @@ and `horizon_voice_ios::bridge`. The CoreAudio device layer is compiled only for
 5. For each remote source, create and retain one `VoicePlaybackResampler` using
    `create_playback_resampler`. Feed subsequent decoded frames through
    `queue_decoded_frame`; do not share one converter between sources.
-6. On mute, deafen, disconnect or teardown, call `clear_playback()` when needed
+6. Apply PTT and VAD state through `VoiceSettings::configure_transmit_gate` and
+   `apply_capture_preferences`. Default mode is PTT (closed until a press); voice
+   activation is an explicit alternate mode with a default threshold of -45 dBFS.
+7. On mute, deafen, disconnect or teardown, call `clear_playback()` when needed
    and drop `VoiceAudio` to stop both CPAL streams.
 
 ## Remaining iOS work

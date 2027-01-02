@@ -36,8 +36,13 @@ The native HMOD under integration/horizon/hmod is a **receive-side prototype**. 
 5. **Audio callback integration.** Use the SPSC VoiceAudio adapter or Voxel's documented audio backend. Never perform networking, locking, unbounded allocation or Opus work inside a real-time CoreAudio callback.
 6. **Scheduling and mixer.** Drive UDP polling on a worker and source playout at 20 ms cadence. Resolve player/entity positions from Voxel's world model and apply per-source volume, spatial attenuation and panning in the game mixer.
 7. **Touch UI.** Add an in-game HUD Voice button and panel with voice status, mute, deafen, hold-to-talk, player list, per-player mute/volume, and clear permission/connection error states. Reset PTT on touch cancellation, panel close, world leave, app suspension and disconnect.
-8. **Lifecycle.** Handle AVAudioSession interruption/route-change notifications, Bluetooth/headset changes, foreground/background transitions and device reinitialization. Rebuild resamplers after device sample-rate/channel changes.
-9. **Credits.** Preserve the source notices below and add a Voxel About/Credits entry identifying TAD Voice as an integrated third-party component. Credit Voxel engineers for their own host adapter/UI changes separately.
+8. **Voice processing.** Apply VoiceSettings through configure_capture_pipeline and
+   configure_transmit_gate. PTT is the default; when PTT is disabled, the SDK's
+   voice activation threshold (default -45 dBFS) and frame hold are used. Keep
+   the microphone meter and noise-floor values updated in VoiceUiState. PTT must
+   release on touch cancellation, app suspension, world leave and disconnect.
+9. **Lifecycle.** Handle AVAudioSession interruption/route-change notifications, Bluetooth/headset changes, foreground/background transitions and device reinitialization. Rebuild resamplers after device sample-rate/channel changes.
+10. **Credits.** Preserve the source notices below and add a Voxel About/Credits entry identifying TAD Voice as an integrated third-party component. Credit Voxel engineers for their own host adapter/UI changes separately.
 
 ## Stable SDK entry points
 
@@ -54,13 +59,21 @@ Use plasmo-voice-sdk as the public host boundary. Principal types include:
 
 Read docs/host-integration.md, docs/launcher-integration.md, docs/ios-audio-adapter.md and docs/voxel-hmod-integration.md before coding.
 
+## Scope inherited from Earshot
+
+The original Earshot client also contains Simple Voice Chat-specific group
+management, group invitations, whisper and group join/leave chimes. Those are not
+ported into this Plasmo-only target because Plasmo Voice 2.2.x does not expose the
+same group/whisper protocol. They are not missing implementations for this target.
+
 ## Required acceptance tests
 
 - [ ] Build against the exact Voxel 0.17.1 / Minecraft 26.3 engine and HMOD ABI.
 - [ ] Confirm the mod can register the channel, send TCP custom payloads and open UDP.
 - [ ] Request microphone permission once and behave correctly for allow/deny/revoke.
 - [ ] Capture and play audio on a physical iPhone using receiver, speaker and headset routes.
-- [ ] Verify SPSC ring underrun, overflow, clear, mono/stereo and F32/I16/U16/I32.
+- [ ] Verify SPSC ring underrun, overflow, clear, mono/stereo, multichannel downmix and F32/I16/U16/I32.
+- [ ] Verify PTT hold/toggle, release on interruption, VAD threshold/hold and noise-suppression controls.
 - [ ] Verify audio-session interruption, route change, background/foreground and reconnect.
 - [ ] Verify 20 ms Opus packetization at the server-negotiated sample rate.
 - [ ] Verify encryption, ping/keepalive and both packet directions against unmodified Paper + Plasmo Voice 2.2.x.
