@@ -1,5 +1,6 @@
 //! Native iOS audio integration for TAD Voice.
-//! The bounded SPSC ring is platform-neutral and tested on host targets.
+//! The bounded SPSC ring and streaming playback conversion are host-testable.
 pub mod ring;
-#[cfg(target_os = "ios")] pub mod audio;
-#[cfg(target_os = "ios")] pub mod bridge;
+pub mod playback;
+#[cfg(target_os="ios")] pub mod audio;
+#[cfg(target_os="ios")] pub mod bridge;
