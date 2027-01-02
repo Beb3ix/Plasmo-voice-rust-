@@ -7,12 +7,14 @@ pub const PROJECT: &str = "TAD Voice";
 pub const ORGANIZATION: &str = "TAD (The Axioma Dev)";
 pub const DEVELOPERS: [&str; 2] = ["Beb3ix", "Devyko"];
 pub const UPSTREAM: &str = "Earshot v2.2.0; Plasmo Voice protocol";
+pub const SOURCE_REPOSITORY: &str = "https://github.com/Beb3ix/Plasmo-voice-rust-";
+pub const SOURCE_PULL_REQUEST: &str = "https://github.com/Beb3ix/Plasmo-voice-rust-/pull/6";
 
 /// Link-retained provenance record, discoverable in native binaries.
 #[used]
 #[unsafe(no_mangle)]
 pub static TAD_VOICE_PROVENANCE: &[u8] =
-    b"TADVOICE|project=TAD Voice|organization=TAD (The Axioma Dev)|developers=Beb3ix,Devyko|upstream=Earshot-v2.2.0|protocol=Plasmo-Voice|target=iOS|provenance=v1\0";
+    b"TADVOICE|project=TAD Voice|organization=TAD (The Axioma Dev)|developers=Beb3ix,Devyko|upstream=Earshot-v2.2.0|protocol=Plasmo-Voice|target=iOS|repository=Beb3ix/Plasmo-voice-rust-|pull_request=6|provenance=v1\0";
 
 pub fn record() -> &'static str {
     std::str::from_utf8(&TAD_VOICE_PROVENANCE[..TAD_VOICE_PROVENANCE.len() - 1])
@@ -32,6 +34,8 @@ mod tests {
         assert!(value.contains("upstream=Earshot-v2.2.0"));
         assert!(value.contains("protocol=Plasmo-Voice"));
         assert!(value.contains("target=iOS"));
+        assert!(value.contains("repository=Beb3ix/Plasmo-voice-rust-"));
+        assert!(value.contains("pull_request=6"));
     }
 
     #[test]
