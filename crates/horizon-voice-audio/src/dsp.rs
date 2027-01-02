@@ -133,12 +133,16 @@ mod tests {
     #[test]
     fn adaptive_gate_learns_quiet_background_and_passes_speech() {
         let mut suppressor = NoiseSuppressor::new(48_000, 960, 1).unwrap();
-        let mut noise = [0.002; 960];
+        let sine = |amplitude: f32| {
+            std::array::from_fn::<f32, 960, _>(|index| {
+                (std::f32::consts::TAU * 1_000.0 * index as f32 / 48_000.0).sin() * amplitude
+            })
+        };
         for _ in 0..120 {
-            noise.fill(0.002);
+            let mut noise = sine(0.002);
             suppressor.process(&mut noise).unwrap();
         }
-        let mut speech = [0.2; 960];
+        let mut speech = sine(0.2);
         suppressor.process(&mut speech).unwrap();
         assert!(speech.iter().any(|sample| sample.abs() > 0.05));
         assert!((-90.0..=0.0).contains(&suppressor.floor_dbfs()));
